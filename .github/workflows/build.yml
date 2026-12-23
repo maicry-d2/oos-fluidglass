@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 1
-                  versionName '0.1'
+                  versionCode 2
+                  versionName '0.2'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -76,7 +76,11 @@ jobs:
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
+          import android.graphics.Canvas;
+          import android.graphics.drawable.Drawable;
+
           import de.robv.android.xposed.IXposedHookLoadPackage;
+          import de.robv.android.xposed.XC_MethodHook;
           import de.robv.android.xposed.XC_MethodReplacement;
           import de.robv.android.xposed.XposedBridge;
           import de.robv.android.xposed.XposedHelpers;
@@ -88,6 +92,26 @@ jobs:
                   if (!lpparam.packageName.equals("com.android.systemui")) return;
                   force(lpparam, "com.oplusos.systemui.common.util.FluidGlassUtils", "isSupported");
                   force(lpparam, "com.oplus.deviceplugin.sdk.utils.FluidGlassFeature", "isSupportFluidGlass");
+                  fixSlider(lpparam);
+              }
+
+              // SystemUI mengatur ukuran kaca slider tetapi tidak menggambarnya
+              private void fixSlider(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      Class<?> c = XposedHelpers.findClass(
+                              "com.oplus.systemui.qs.base.seek.OplusQsVerticalSeekBar", lpparam.classLoader);
+                      int n = XposedBridge.hookAllMethods(c, "onDraw", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (!XposedHelpers.getBooleanField(param.thisObject, "isFluidGlassMode")) return;
+                              Drawable bg = (Drawable) XposedHelpers.callMethod(param.thisObject, "getFluidGlassBg");
+                              if (bg != null) bg.draw((Canvas) param.args[0]);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: slider di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal slider: " + t);
+                  }
               }
 
               private void force(XC_LoadPackage.LoadPackageParam lpparam, String cls, String method) {
@@ -109,4 +133,3 @@ jobs:
         with:
           name: OOS-FluidGlass
           path: app/build/outputs/apk/debug/app-debug.apk
-          
