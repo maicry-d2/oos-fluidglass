@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 3
-                  versionName '0.3'
+                  versionCode 4
+                  versionName '0.4'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -76,7 +76,10 @@ jobs:
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
+          import android.content.Context;
           import android.content.res.Resources;
+          import android.graphics.ColorFilter;
+          import android.graphics.PixelFormat;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
           import android.graphics.Canvas;
@@ -99,6 +102,7 @@ jobs:
                   force(lpparam, "com.oplusos.systemui.common.util.FluidGlassUtils", "isSupported");
                   force(lpparam, "com.oplus.deviceplugin.sdk.utils.FluidGlassFeature", "isSupportFluidGlass");
                   fixSlider(lpparam);
+                  fixBigTiles(lpparam);
               }
 
               // SystemUI mengatur ukuran kaca slider tetapi tidak menggambarnya
@@ -122,7 +126,8 @@ jobs:
                                   rim = BitmapFactory.decodeResource(res, id);
                                   if (rim == null) return;
                               }
-                              drawCapsule((Canvas) param.args[0], rim, bg.getBounds());
+                              drawCapsule((Canvas) param.args[0], rim, bg.getBounds(),
+                                      new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: slider di-hook: " + n);
@@ -131,16 +136,65 @@ jobs:
                   }
               }
 
-              private static void drawCapsule(Canvas canvas, Bitmap b, Rect to) {
-                  int w = b.getWidth(), h = b.getHeight(), mid = h / 2;
+              // ujung tile besar dibuat bulat penuh, memakai kaca tile bulat bawaan
+              private void fixBigTiles(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      Class<?> c = XposedHelpers.findClass(
+                              "com.oplus.systemui.qs.base.util.FluidGlassResourceUtil", lpparam.classLoader);
+                      int n = XposedBridge.hookAllMethods(c, "getFluidGlassBg", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              Context ctx = (Context) param.args[0];
+                              Resources res = ctx.getResources();
+                              String name = res.getResourceEntryName((Integer) param.args[1]);
+                              if (!name.startsWith("status_bar_qs_highlighttile_") || name.contains("_icon_")) return;
+                              int id = res.getIdentifier(name.replace("highlighttile", "tile"),
+                                      "drawable", "com.android.systemui");
+                              Bitmap b = BitmapFactory.decodeResource(res, id);
+                              if (b != null) param.setResult(new Capsule(b));
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: tile besar di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal tile besar: " + t);
+                  }
+              }
+
+              private static class Capsule extends Drawable {
+                  private final Bitmap bitmap;
+                  private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+
+                  Capsule(Bitmap b) { bitmap = b; }
+
+                  @Override public void draw(Canvas canvas) {
+                      drawCapsule(canvas, bitmap, getBounds(), paint);
+                  }
+                  @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
+                  @Override public void setColorFilter(ColorFilter f) { paint.setColorFilter(f); invalidateSelf(); }
+                  @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+              }
+
+              // ujung = setengah lingkaran, bagian tengah = garis tengah yang diregangkan
+              private static void drawCapsule(Canvas canvas, Bitmap b, Rect to, Paint p) {
+                  int w = b.getWidth(), h = b.getHeight();
                   int cap = Math.min(to.width(), to.height()) / 2;
-                  Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-                  canvas.drawBitmap(b, new Rect(0, 0, w, mid),
-                          new Rect(to.left, to.top, to.right, to.top + cap), p);
-                  canvas.drawBitmap(b, new Rect(0, mid - 1, w, mid + 1),
-                          new Rect(to.left, to.top + cap, to.right, to.bottom - cap), p);
-                  canvas.drawBitmap(b, new Rect(0, mid, w, h),
-                          new Rect(to.left, to.bottom - cap, to.right, to.bottom), p);
+                  if (to.width() > to.height()) {
+                      int mid = w / 2;
+                      canvas.drawBitmap(b, new Rect(0, 0, mid, h),
+                              new Rect(to.left, to.top, to.left + cap, to.bottom), p);
+                      canvas.drawBitmap(b, new Rect(mid - 1, 0, mid + 1, h),
+                              new Rect(to.left + cap, to.top, to.right - cap, to.bottom), p);
+                      canvas.drawBitmap(b, new Rect(mid, 0, w, h),
+                              new Rect(to.right - cap, to.top, to.right, to.bottom), p);
+                  } else {
+                      int mid = h / 2;
+                      canvas.drawBitmap(b, new Rect(0, 0, w, mid),
+                              new Rect(to.left, to.top, to.right, to.top + cap), p);
+                      canvas.drawBitmap(b, new Rect(0, mid - 1, w, mid + 1),
+                              new Rect(to.left, to.top + cap, to.right, to.bottom - cap), p);
+                      canvas.drawBitmap(b, new Rect(0, mid, w, h),
+                              new Rect(to.left, to.bottom - cap, to.right, to.bottom), p);
+                  }
               }
 
               private void force(XC_LoadPackage.LoadPackageParam lpparam, String cls, String method) {
