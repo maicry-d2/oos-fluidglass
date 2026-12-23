@@ -1,0 +1,112 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Buat file proyek
+        run: |
+          mkdir -p app/src/main/java/id/oos/fluidglass app/src/main/assets app/src/main/res/values
+
+          cat > settings.gradle <<'EOT'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven { url 'https://api.xposed.info/' }
+              }
+          }
+          include ':app'
+          EOT
+
+          cat > build.gradle <<'EOT'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOT
+
+          cat > app/build.gradle <<'EOT'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'id.oos.fluidglass'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'id.oos.fluidglass'
+                  minSdk 31
+                  targetSdk 34
+                  versionCode 1
+                  versionName '0.1'
+              }
+          }
+          dependencies { compileOnly 'de.robv.android.xposed:api:82' }
+          EOT
+
+          cat > app/src/main/AndroidManifest.xml <<'EOT'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="OOS Fluid Glass">
+                  <meta-data android:name="xposedmodule" android:value="true" />
+                  <meta-data android:name="xposeddescription" android:value="Fluid glass di Quick Settings tanpa ganti merek" />
+                  <meta-data android:name="xposedminversion" android:value="82" />
+                  <meta-data android:name="xposedscope" android:resource="@array/scope" />
+              </application>
+          </manifest>
+          EOT
+
+          cat > app/src/main/res/values/arrays.xml <<'EOT'
+          <resources>
+              <string-array name="scope">
+                  <item>com.android.systemui</item>
+              </string-array>
+          </resources>
+          EOT
+
+          echo 'id.oos.fluidglass.Hook' > app/src/main/assets/xposed_init
+
+          cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
+          package id.oos.fluidglass;
+
+          import de.robv.android.xposed.IXposedHookLoadPackage;
+          import de.robv.android.xposed.XC_MethodReplacement;
+          import de.robv.android.xposed.XposedBridge;
+          import de.robv.android.xposed.XposedHelpers;
+          import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+          public class Hook implements IXposedHookLoadPackage {
+              @Override
+              public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+                  if (!lpparam.packageName.equals("com.android.systemui")) return;
+                  force(lpparam, "com.oplusos.systemui.common.util.FluidGlassUtils", "isSupported");
+                  force(lpparam, "com.oplus.deviceplugin.sdk.utils.FluidGlassFeature", "isSupportFluidGlass");
+              }
+
+              private void force(XC_LoadPackage.LoadPackageParam lpparam, String cls, String method) {
+                  try {
+                      Class<?> c = XposedHelpers.findClass(cls, lpparam.classLoader);
+                      int n = XposedBridge.hookAllMethods(c, method,
+                              XC_MethodReplacement.returnConstant(true)).size();
+                      XposedBridge.log("FluidGlass: " + method + " di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal " + method + ": " + t);
+                  }
+              }
+          }
+          EOT
+
+      - run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OOS-FluidGlass
+          path: app/build/outputs/apk/debug/app-debug.apk
+          
