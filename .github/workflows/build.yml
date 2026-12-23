@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 2
-                  versionName '0.2'
+                  versionCode 3
+                  versionName '0.3'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -76,7 +76,13 @@ jobs:
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
+          import android.content.res.Resources;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
           import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.Rect;
+          import android.view.View;
           import android.graphics.drawable.Drawable;
 
           import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -101,17 +107,40 @@ jobs:
                       Class<?> c = XposedHelpers.findClass(
                               "com.oplus.systemui.qs.base.seek.OplusQsVerticalSeekBar", lpparam.classLoader);
                       int n = XposedBridge.hookAllMethods(c, "onDraw", new XC_MethodHook() {
+                          private Bitmap rim;
+
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
                               if (!XposedHelpers.getBooleanField(param.thisObject, "isFluidGlassMode")) return;
                               Drawable bg = (Drawable) XposedHelpers.callMethod(param.thisObject, "getFluidGlassBg");
-                              if (bg != null) bg.draw((Canvas) param.args[0]);
+                              if (bg == null) return;
+                              if (rim == null) {
+                                  // kaca tile bulat bawaan, dipotong dua untuk ujung kapsul
+                                  Resources res = ((View) param.thisObject).getResources();
+                                  int id = res.getIdentifier("status_bar_qs_tile_inactive_fluid_glass_bg",
+                                          "drawable", "com.android.systemui");
+                                  rim = BitmapFactory.decodeResource(res, id);
+                                  if (rim == null) return;
+                              }
+                              drawCapsule((Canvas) param.args[0], rim, bg.getBounds());
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: slider di-hook: " + n);
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal slider: " + t);
                   }
+              }
+
+              private static void drawCapsule(Canvas canvas, Bitmap b, Rect to) {
+                  int w = b.getWidth(), h = b.getHeight(), mid = h / 2;
+                  int cap = Math.min(to.width(), to.height()) / 2;
+                  Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+                  canvas.drawBitmap(b, new Rect(0, 0, w, mid),
+                          new Rect(to.left, to.top, to.right, to.top + cap), p);
+                  canvas.drawBitmap(b, new Rect(0, mid - 1, w, mid + 1),
+                          new Rect(to.left, to.top + cap, to.right, to.bottom - cap), p);
+                  canvas.drawBitmap(b, new Rect(0, mid, w, h),
+                          new Rect(to.left, to.bottom - cap, to.right, to.bottom), p);
               }
 
               private void force(XC_LoadPackage.LoadPackageParam lpparam, String cls, String method) {
