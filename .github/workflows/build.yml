@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 11
-                  versionName '1.1'
+                  versionCode 12
+                  versionName '1.2'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -76,6 +76,11 @@ jobs:
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
+          import android.widget.TextView;
+          import android.view.ViewGroup;
+          import android.text.style.ForegroundColorSpan;
+          import android.text.Spanned;
+          import android.text.SpannableString;
           import android.app.KeyguardManager;
           import android.content.Context;
           import android.content.res.Resources;
@@ -127,6 +132,8 @@ jobs:
                   glassNotifications(lpparam);
                   clearGroupHeader(lpparam);
                   glassExtras(lpparam);
+                  glassMedia(lpparam);
+                  redOne(lpparam);
               }
 
               // SystemUI mengatur ukuran kaca slider tetapi tidak menggambarnya
@@ -235,7 +242,7 @@ jobs:
                               View v = (View) param.thisObject;
                               Object row = rowOf(v);
                               if (row == null || !XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")
-                                      || !seeThrough(v, row)) return;
+                                      || !(seeThrough(v, row) || (inGroup(row) && onLockscreen(v, row)))) return;
                               // buang latar gelap bawaan supaya sama bening dengan tile
                               param.setResult(null);
                               if (inGroup(row)) return;
@@ -252,12 +259,13 @@ jobs:
                               Object row = rowOf(v);
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               // pop-up dan layar kunci: latar asli tetap
-                              if (row != null && seeThrough(v, row)) return;
+                              if (row != null && (seeThrough(v, row)
+                                    || (inGroup(row) && onLockscreen(v, row)))) return;
                               Shape shape = shapeOfBackground(v);
                               if (shape == null) return;
                               Canvas canvas = (Canvas) param.args[0];
                               // layar kunci: dibuat buram terang seperti tombol senter dan kamera
-                              if (row != null && onLockscreen(v, row) && !isTrue(row, "isChildInGroup")) {
+                              if (row != null && onLockscreen(v, row)) {
                                   drawLockFill(canvas, shape);
                               }
                               if (row == null || !inGroup(row)) drawRim(canvas, shape);
@@ -272,8 +280,11 @@ jobs:
                           @Override
                           protected void beforeHookedMethod(MethodHookParam param) {
                               Shape shape = groupShape(param.thisObject);
-                              if (shape != null && seeThrough((View) param.thisObject, param.thisObject)) {
+                              if (shape == null) return;
+                              if (seeThrough((View) param.thisObject, param.thisObject)) {
                                   drawFill((Canvas) param.args[0], shape);
+                              } else if (onLockscreen((View) param.thisObject, param.thisObject)) {
+                                  drawLockFill((Canvas) param.args[0], shape);
                               }
                           }
 
@@ -315,7 +326,8 @@ jobs:
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
-                              if (seeThrough((View) param.args[0], param.args[2])) {
+                              View v = (View) param.args[0];
+                              if (seeThrough(v, param.args[2]) || onLockscreen(v, param.args[2])) {
                                   param.setResult(new ColorDrawable(0));
                               }
                           }
@@ -402,6 +414,83 @@ jobs:
                       shape.setColor(Math.min(255, fill * 2) << 24 | 0xD9D9D9);
                       shape.setStroke(Math.max(1, Math.round(dp)), 0x99FFFFFF);
                   }
+              }
+
+              // kartu media Oplus (dipakai di layar kunci)
+              private void glassMedia(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      final Class<?> utils = XposedHelpers.findClass(
+                              "com.oplusos.systemui.common.util.FluidGlassUtils", lpparam.classLoader);
+                      int n = XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                              "com.oplus.systemui.qs.media.OplusQsBaseMediaPanelView", lpparam.classLoader),
+                              "onFinishInflate", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              ViewGroup panel = (ViewGroup) param.thisObject;
+                              int id = panel.getResources().getIdentifier("bg", "id", "com.android.systemui");
+                              final View bg = panel.findViewById(id);
+                              if (bg == null) return;
+                              // lapisan ini ada di bawah sampul dan teks
+                              bg.setForeground(new LockGlass(bg, utils));
+                              bg.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                                  @Override public void onViewAttachedToWindow(View v) { v.invalidate(); }
+                                  @Override public void onViewDetachedFromWindow(View v) { }
+                              });
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: media layar kunci di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal media: " + t);
+                  }
+              }
+
+              // angka 1 merah pada jam panel, seperti di perangkat OnePlus
+              private void redOne(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      int n = XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                              "com.oplus.systemui.common.clock.OplusClockExImpl", lpparam.classLoader), "setTextWithRedOneStyle", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (!XposedHelpers.getBooleanField(param.thisObject, "mIsDateTimePanel")) return;
+                              TextView clock = (TextView) param.args[0];
+                              SpannableString text = new SpannableString((CharSequence) param.args[1]);
+                              int id = clock.getResources().getIdentifier(
+                                      "red_clock_hour_color", "color", "com.android.systemui");
+                              if (id == 0) return;
+                              for (int i = 0; i < Math.min(2, text.length()); i++) {
+                                  if (text.charAt(i) == '1') {
+                                      text.setSpan(new ForegroundColorSpan(clock.getContext().getColor(id)),
+                                              i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                  }
+                              }
+                              clock.setFontFeatureSettings("ss01");
+                              clock.setText(text, TextView.BufferType.SPANNABLE);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: jam di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal jam: " + t);
+                  }
+              }
+
+              private static class LockGlass extends Drawable {
+                  private final View view;
+                  private final Class<?> utils;
+
+                  LockGlass(View v, Class<?> u) { view = v; utils = u; }
+
+                  @Override public void draw(Canvas canvas) {
+                      if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled") || !isLocked(view)) return;
+                      Shape s = new Shape();
+                      s.dp = view.getResources().getDisplayMetrics().density;
+                      s.r = new RectF(getBounds());
+                      s.path.addRoundRect(s.r, 20 * s.dp, 20 * s.dp, Path.Direction.CW);
+                      drawLockFill(canvas, s);
+                      drawRim(canvas, s);
+                  }
+                  @Override public void setAlpha(int alpha) { }
+                  @Override public void setColorFilter(ColorFilter f) { }
+                  @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
               }
 
               private static class ButtonGlass extends Drawable {
