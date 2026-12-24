@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 16
-                  versionName '1.6'
+                  versionCode 17
+                  versionName '1.7'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -363,6 +363,20 @@ jobs:
                               param.args[0] = new ButtonGlass((View) param.thisObject);
                           }
                       }).size();
+
+                      // sistem juga menempelkan efek blur sendiri ke tombol ini, menyisakan bayangan segi delapan
+                      int blur = XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                              "com.oplus.systemui.notification.clearall.ClearAllController", cl),
+                              "updatePlatformBlurDrawable$default", new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                              View button = (View) XposedHelpers.getObjectField(param.args[0], "clearAll");
+                              if (button != null) button.setBackground(new ButtonGlass(button));
+                              param.setResult(null);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: blur tombol X di-hook: " + blur);
 
                       int media = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.systemui.util.animation.TransitionLayout", cl), "dispatchDraw",
