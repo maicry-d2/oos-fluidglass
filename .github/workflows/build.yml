@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 10
-                  versionName '1.0'
+                  versionCode 11
+                  versionName '1.1'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -106,6 +106,7 @@ jobs:
 
           public class Hook implements IXposedHookLoadPackage {
               private static int fill = 13;
+              private static int lockFill = 48;
 
               @Override
               public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -118,6 +119,10 @@ jobs:
                   fill = (Integer) XposedHelpers.callStaticMethod(
                           XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
                           "getInt", "persist.sys.fluidglass_fill", 13);
+                  lockFill = (Integer) XposedHelpers.callStaticMethod(
+                          XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
+                          "getInt", "persist.sys.fluidglass_lock", 48);
+                  lockFill = Math.max(0, Math.min(255, lockFill));
                   fill = Math.max(0, Math.min(255, fill));
                   glassNotifications(lpparam);
                   clearGroupHeader(lpparam);
@@ -246,10 +251,16 @@ jobs:
                               View v = (View) param.thisObject;
                               Object row = rowOf(v);
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
-                              // pop-up dan layar kunci: latar asli tetap, hanya diberi tepi
-                              if (row != null && (seeThrough(v, row) || inGroup(row))) return;
+                              // pop-up dan layar kunci: latar asli tetap
+                              if (row != null && seeThrough(v, row)) return;
                               Shape shape = shapeOfBackground(v);
-                              if (shape != null) drawRim((Canvas) param.args[0], shape);
+                              if (shape == null) return;
+                              Canvas canvas = (Canvas) param.args[0];
+                              // layar kunci: dibuat buram terang seperti tombol senter dan kamera
+                              if (row != null && onLockscreen(v, row) && !isTrue(row, "isChildInGroup")) {
+                                  drawLockFill(canvas, shape);
+                              }
+                              if (row == null || !inGroup(row)) drawRim(canvas, shape);
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: notifikasi di-hook: " + n);
@@ -332,21 +343,17 @@ jobs:
                           }
                       }).size();
 
-                      int clear = XposedBridge.hookAllConstructors(XposedHelpers.findClass(
-                              "com.oplus.systemui.notification.clearall.OplusClearAllButton", cl),
-                              new XC_MethodHook() {
+                      XC_MethodHook glassButton = new XC_MethodHook() {
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
-                              final View button = (View) param.thisObject;
-                              button.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                                  @Override
-                                  public void onLayoutChange(View v, int l, int t, int r, int b,
-                                          int ol, int ot, int or, int ob) {
-                                      if (XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) restyle(v);
-                                  }
-                              });
+                              // latar tombol dipasang ulang oleh sistem, jadi kaca ditaruh di lapisan depan
+                              ((View) param.thisObject).setForeground(new ButtonGlass((View) param.thisObject, utils));
                           }
-                      }).size();
+                      };
+                      int clear = XposedBridge.hookAllConstructors(XposedHelpers.findClass(
+                              "com.oplus.systemui.notification.clearall.OplusClearAllButton", cl), glassButton).size()
+                              + XposedBridge.hookAllConstructors(XposedHelpers.findClass(
+                              "com.oplus.systemui.statusbar.notification.view.OplusCloseAllButton", cl), glassButton).size();
 
                       int media = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.systemui.util.animation.TransitionLayout", cl), "dispatchDraw",
@@ -363,6 +370,7 @@ jobs:
                               float[] radii = new float[8];
                               java.util.Arrays.fill(radii, 16 * shape.dp);
                               shape.path.addRoundRect(shape.r, radii, Path.Direction.CW);
+                              if (isLocked(v)) drawLockFill((Canvas) param.args[0], shape);
                               drawRim((Canvas) param.args[0], shape);
                           }
                       }).size();
@@ -394,6 +402,41 @@ jobs:
                       shape.setColor(Math.min(255, fill * 2) << 24 | 0xD9D9D9);
                       shape.setStroke(Math.max(1, Math.round(dp)), 0x99FFFFFF);
                   }
+              }
+
+              private static class ButtonGlass extends Drawable {
+                  private final View view;
+                  private final Class<?> utils;
+
+                  ButtonGlass(View v, Class<?> u) { view = v; utils = u; }
+
+                  @Override public void draw(Canvas canvas) {
+                      if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                      Shape s = new Shape();
+                      s.dp = view.getResources().getDisplayMetrics().density;
+                      s.r = new RectF(getBounds());
+                      float radius = Math.min(s.r.width(), s.r.height()) / 2;
+                      s.path.addRoundRect(s.r, radius, radius, Path.Direction.CW);
+                      drawLockFill(canvas, s);
+                      drawRim(canvas, s);
+                  }
+                  @Override public void setAlpha(int alpha) { }
+                  @Override public void setColorFilter(ColorFilter f) { }
+                  @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+              }
+
+              private static boolean isLocked(View v) {
+                  return ((KeyguardManager) v.getContext().getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardLocked();
+              }
+
+              private static boolean onLockscreen(View v, Object row) {
+                  return isLocked(v) && !isTrue(row, "isHeadsUpState") && !isTrue(row, "isPinned");
+              }
+
+              private static void drawLockFill(Canvas canvas, Shape s) {
+                  Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  light.setColor(lockFill << 24 | 0xD9D9D9);
+                  canvas.drawPath(s.path, light);
               }
 
               private static class Shape {
