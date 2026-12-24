@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 4
-                  versionName '0.4'
+                  versionCode 5
+                  versionName '0.5'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -79,6 +79,10 @@ jobs:
           import android.content.Context;
           import android.content.res.Resources;
           import android.graphics.ColorFilter;
+          import android.graphics.LinearGradient;
+          import android.graphics.Path;
+          import android.graphics.RectF;
+          import android.graphics.Shader;
           import android.graphics.PixelFormat;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
@@ -103,6 +107,7 @@ jobs:
                   force(lpparam, "com.oplus.deviceplugin.sdk.utils.FluidGlassFeature", "isSupportFluidGlass");
                   fixSlider(lpparam);
                   fixBigTiles(lpparam);
+                  glassNotifications(lpparam);
               }
 
               // SystemUI mengatur ukuran kaca slider tetapi tidak menggambarnya
@@ -195,6 +200,58 @@ jobs:
                       canvas.drawBitmap(b, new Rect(0, mid, w, h),
                               new Rect(to.left, to.bottom - cap, to.right, to.bottom), p);
                   }
+              }
+
+              // tepi kaca untuk kartu notifikasi (SystemUI tidak punya gambarnya)
+              private void glassNotifications(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      Class<?> c = XposedHelpers.findClass(
+                              "com.android.systemui.statusbar.notification.row.NotificationBackgroundView",
+                              lpparam.classLoader);
+                      final Class<?> utils = XposedHelpers.findClass(
+                              "com.oplusos.systemui.common.util.FluidGlassUtils", lpparam.classLoader);
+                      int n = XposedBridge.hookAllMethods(c, "onDraw", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                              Object o = param.thisObject;
+                              View v = (View) o;
+                              int top = XposedHelpers.getIntField(o, "mClipTopAmount");
+                              int bottom = (Integer) XposedHelpers.callMethod(o, "getActualHeight")
+                                      - XposedHelpers.getIntField(o, "mClipBottomAmount");
+                              int width = (Integer) XposedHelpers.callMethod(o, "getActualWidth");
+                              if (width <= 0 || bottom <= top) return;
+                              float dp = v.getResources().getDisplayMetrics().density;
+                              float[] radii = ((float[]) XposedHelpers.getObjectField(o, "mCornerRadii")).clone();
+                              if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * dp);
+                              drawRim((Canvas) param.args[0], new RectF(0, top, width, bottom), radii, dp);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: notifikasi di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal notifikasi: " + t);
+                  }
+              }
+
+              private static void drawRim(Canvas canvas, RectF r, float[] radii, float dp) {
+                  Path path = new Path();
+                  path.addRoundRect(r, radii, Path.Direction.CW);
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  p.setStyle(Paint.Style.STROKE);
+                  // terang di kiri atas dan kanan bawah, redup di tengah
+                  p.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom,
+                          new int[] {0xCCFFFFFF, 0x26FFFFFF, 0x26FFFFFF, 0xCCFFFFFF},
+                          new float[] {0f, 0.3f, 0.7f, 1f}, Shader.TileMode.CLAMP));
+                  int save = canvas.save();
+                  canvas.clipPath(path);
+                  p.setStrokeWidth(2 * dp);
+                  canvas.drawPath(path, p);
+                  p.setAlpha(28);
+                  for (int i = 2; i <= 5; i++) {
+                      p.setStrokeWidth(2 * i * dp);
+                      canvas.drawPath(path, p);
+                  }
+                  canvas.restoreToCount(save);
               }
 
               private void force(XC_LoadPackage.LoadPackageParam lpparam, String cls, String method) {
