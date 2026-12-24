@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 5
-                  versionName '0.5'
+                  versionCode 6
+                  versionName '0.6'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -216,6 +216,10 @@ jobs:
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               Object o = param.thisObject;
                               View v = (View) o;
+                              // grup cukup satu bingkai luar, digambar oleh barisnya
+                              Object row = v.getParent();
+                              if (row != null && row.getClass().getName().endsWith("ExpandableNotificationRow")
+                                      && (isTrue(row, "isChildInGroup") || isTrue(row, "isSummaryWithChildren"))) return;
                               int top = XposedHelpers.getIntField(o, "mClipTopAmount");
                               int bottom = (Integer) XposedHelpers.callMethod(o, "getActualHeight")
                                       - XposedHelpers.getIntField(o, "mClipBottomAmount");
@@ -228,9 +232,36 @@ jobs:
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: notifikasi di-hook: " + n);
+
+                      Class<?> rowClass = XposedHelpers.findClass(
+                              "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                              lpparam.classLoader);
+                      int g = XposedBridge.hookAllMethods(rowClass, "dispatchDraw", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              Object row = param.thisObject;
+                              if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                              if (!isTrue(row, "isSummaryWithChildren") || isTrue(row, "isChildInGroup")) return;
+                              int top = XposedHelpers.getIntField(row, "mClipTopAmount");
+                              int bottom = XposedHelpers.getIntField(row, "mActualHeight")
+                                      - XposedHelpers.getIntField(row, "mClipBottomAmount");
+                              View v = (View) row;
+                              if (bottom <= top) return;
+                              float dp = v.getResources().getDisplayMetrics().density;
+                              Object bg = XposedHelpers.getObjectField(row, "mBackgroundNormal");
+                              float[] radii = ((float[]) XposedHelpers.getObjectField(bg, "mCornerRadii")).clone();
+                              if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * dp);
+                              drawRim((Canvas) param.args[0], new RectF(0, top, v.getWidth(), bottom), radii, dp);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: grup notifikasi di-hook: " + g);
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal notifikasi: " + t);
                   }
+              }
+
+              private static boolean isTrue(Object o, String method) {
+                  return (Boolean) XposedHelpers.callMethod(o, method);
               }
 
               private static void drawRim(Canvas canvas, RectF r, float[] radii, float dp) {
@@ -244,9 +275,9 @@ jobs:
                           new float[] {0f, 0.3f, 0.7f, 1f}, Shader.TileMode.CLAMP));
                   int save = canvas.save();
                   canvas.clipPath(path);
-                  p.setStrokeWidth(2 * dp);
+                  p.setStrokeWidth(1.5f * dp);
                   canvas.drawPath(path, p);
-                  p.setAlpha(28);
+                  p.setAlpha(14);
                   for (int i = 2; i <= 5; i++) {
                       p.setStrokeWidth(2 * i * dp);
                       canvas.drawPath(path, p);
