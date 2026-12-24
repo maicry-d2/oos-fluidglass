@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 7
-                  versionName '0.7'
+                  versionCode 8
+                  versionName '0.8'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -76,6 +76,7 @@ jobs:
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
+          import android.app.KeyguardManager;
           import android.content.Context;
           import android.content.res.Resources;
           import android.graphics.ColorFilter;
@@ -100,7 +101,7 @@ jobs:
           import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
           public class Hook implements IXposedHookLoadPackage {
-              private static int fill = 26;
+              private static int fill = 13;
 
               @Override
               public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -112,7 +113,7 @@ jobs:
                   // kecerahan kartu notifikasi, 0-255
                   fill = (Integer) XposedHelpers.callStaticMethod(
                           XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
-                          "getInt", "persist.sys.fluidglass_fill", 26);
+                          "getInt", "persist.sys.fluidglass_fill", 13);
                   fill = Math.max(0, Math.min(255, fill));
                   glassNotifications(lpparam);
               }
@@ -219,23 +220,30 @@ jobs:
                               "com.oplusos.systemui.common.util.FluidGlassUtils", lpparam.classLoader);
                       int n = XposedBridge.hookAllMethods(c, "onDraw", new XC_MethodHook() {
                           @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              View v = (View) param.thisObject;
+                              Object row = rowOf(v);
+                              if (row == null || !XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")
+                                      || !seeThrough(v, row)) return;
+                              // buang latar gelap bawaan supaya sama bening dengan tile
+                              param.setResult(null);
+                              if (inGroup(row)) return;
+                              Canvas canvas = (Canvas) param.args[0];
+                              Shape shape = shapeOfBackground(v);
+                              if (shape == null) return;
+                              drawFill(canvas, shape);
+                              drawRim(canvas, shape);
+                          }
+
+                          @Override
                           protected void afterHookedMethod(MethodHookParam param) {
+                              View v = (View) param.thisObject;
+                              Object row = rowOf(v);
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
-                              Object o = param.thisObject;
-                              View v = (View) o;
-                              // grup cukup satu bingkai luar, digambar oleh barisnya
-                              Object row = v.getParent();
-                              if (row != null && row.getClass().getName().endsWith("ExpandableNotificationRow")
-                                      && (isTrue(row, "isChildInGroup") || isTrue(row, "isSummaryWithChildren"))) return;
-                              int top = XposedHelpers.getIntField(o, "mClipTopAmount");
-                              int bottom = (Integer) XposedHelpers.callMethod(o, "getActualHeight")
-                                      - XposedHelpers.getIntField(o, "mClipBottomAmount");
-                              int width = (Integer) XposedHelpers.callMethod(o, "getActualWidth");
-                              if (width <= 0 || bottom <= top) return;
-                              float dp = v.getResources().getDisplayMetrics().density;
-                              float[] radii = ((float[]) XposedHelpers.getObjectField(o, "mCornerRadii")).clone();
-                              if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * dp);
-                              drawRim((Canvas) param.args[0], new RectF(0, top, width, bottom), radii, dp);
+                              // pop-up dan layar kunci: latar asli tetap, hanya diberi tepi
+                              if (row != null && (seeThrough(v, row) || inGroup(row))) return;
+                              Shape shape = shapeOfBackground(v);
+                              if (shape != null) drawRim((Canvas) param.args[0], shape);
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: notifikasi di-hook: " + n);
@@ -245,20 +253,27 @@ jobs:
                               lpparam.classLoader);
                       int g = XposedBridge.hookAllMethods(rowClass, "dispatchDraw", new XC_MethodHook() {
                           @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              Shape shape = groupShape(param.thisObject);
+                              if (shape != null && seeThrough((View) param.thisObject, param.thisObject)) {
+                                  drawFill((Canvas) param.args[0], shape);
+                              }
+                          }
+
+                          @Override
                           protected void afterHookedMethod(MethodHookParam param) {
-                              Object row = param.thisObject;
-                              if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
-                              if (!isTrue(row, "isSummaryWithChildren") || isTrue(row, "isChildInGroup")) return;
+                              Shape shape = groupShape(param.thisObject);
+                              if (shape != null) drawRim((Canvas) param.args[0], shape);
+                          }
+
+                          private Shape groupShape(Object row) {
+                              if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return null;
+                              if (!isTrue(row, "isSummaryWithChildren") || isTrue(row, "isChildInGroup")) return null;
                               int top = XposedHelpers.getIntField(row, "mClipTopAmount");
                               int bottom = XposedHelpers.getIntField(row, "mActualHeight")
                                       - XposedHelpers.getIntField(row, "mClipBottomAmount");
-                              View v = (View) row;
-                              if (bottom <= top) return;
-                              float dp = v.getResources().getDisplayMetrics().density;
                               Object bg = XposedHelpers.getObjectField(row, "mBackgroundNormal");
-                              float[] radii = ((float[]) XposedHelpers.getObjectField(bg, "mCornerRadii")).clone();
-                              if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * dp);
-                              drawRim((Canvas) param.args[0], new RectF(0, top, v.getWidth(), bottom), radii, dp);
+                              return shape((View) row, bg, top, ((View) row).getWidth(), bottom);
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: grup notifikasi di-hook: " + g);
@@ -271,9 +286,56 @@ jobs:
                   return (Boolean) XposedHelpers.callMethod(o, method);
               }
 
-              private static void drawRim(Canvas canvas, RectF r, float[] radii, float dp) {
+              private static class Shape {
+                  RectF r;
                   Path path = new Path();
-                  path.addRoundRect(r, radii, Path.Direction.CW);
+                  float dp;
+              }
+
+              private static Object rowOf(View v) {
+                  Object row = v.getParent();
+                  return row != null && row.getClass().getName().endsWith("ExpandableNotificationRow") ? row : null;
+              }
+
+              private static boolean inGroup(Object row) {
+                  return isTrue(row, "isChildInGroup") || isTrue(row, "isSummaryWithChildren");
+              }
+
+              // hanya di panel: pop-up dan layar kunci butuh latar supaya teks terbaca
+              private static boolean seeThrough(View v, Object row) {
+                  KeyguardManager lock = (KeyguardManager) v.getContext().getSystemService(Context.KEYGUARD_SERVICE);
+                  return !lock.isKeyguardLocked() && !isTrue(row, "isHeadsUpState") && !isTrue(row, "isPinned");
+              }
+
+              private static Shape shapeOfBackground(View v) {
+                  int top = XposedHelpers.getIntField(v, "mClipTopAmount");
+                  int bottom = (Integer) XposedHelpers.callMethod(v, "getActualHeight")
+                          - XposedHelpers.getIntField(v, "mClipBottomAmount");
+                  int width = (Integer) XposedHelpers.callMethod(v, "getActualWidth");
+                  return shape(v, v, top, width, bottom);
+              }
+
+              private static Shape shape(View v, Object background, int top, int width, int bottom) {
+                  if (width <= 0 || bottom <= top) return null;
+                  Shape s = new Shape();
+                  s.dp = v.getResources().getDisplayMetrics().density;
+                  s.r = new RectF(0, top, width, bottom);
+                  float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
+                  if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * s.dp);
+                  s.path.addRoundRect(s.r, radii, Path.Direction.CW);
+                  return s;
+              }
+
+              private static void drawFill(Canvas canvas, Shape s) {
+                  Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  light.setColor(fill << 24 | 0xD9D9D9);
+                  canvas.drawPath(s.path, light);
+              }
+
+              private static void drawRim(Canvas canvas, Shape s) {
+                  RectF r = s.r;
+                  Path path = s.path;
+                  float dp = s.dp;
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                   p.setStyle(Paint.Style.STROKE);
                   // terang di kiri atas dan kanan bawah, redup di tengah
@@ -282,9 +344,6 @@ jobs:
                           new float[] {0f, 0.3f, 0.7f, 1f}, Shader.TileMode.CLAMP));
                   int save = canvas.save();
                   canvas.clipPath(path);
-                  Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  light.setColor(fill << 24 | 0xD9D9D9);
-                  canvas.drawPath(path, light);
                   p.setStrokeWidth(1.5f * dp);
                   canvas.drawPath(path, p);
                   p.setAlpha(14);
