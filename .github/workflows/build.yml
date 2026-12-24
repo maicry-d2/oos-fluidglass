@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 17
-                  versionName '1.7'
+                  versionCode 18
+                  versionName '1.8'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -360,6 +360,7 @@ jobs:
                               String name = param.thisObject.getClass().getName();
                               if (!name.endsWith(".OplusClearAllButton") && !name.endsWith(".OplusCloseAllButton")) return;
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                              ((View) param.thisObject).setOutlineProvider(null);
                               param.args[0] = new ButtonGlass((View) param.thisObject);
                           }
                       }).size();
@@ -372,11 +373,24 @@ jobs:
                           protected void beforeHookedMethod(MethodHookParam param) {
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               View button = (View) XposedHelpers.getObjectField(param.args[0], "clearAll");
-                              if (button != null) button.setBackground(new ButtonGlass(button));
+                              if (button != null) {
+                                  button.setBackground(new ButtonGlass(button));
+                                  button.setOutlineProvider(null);
+                              }
                               param.setResult(null);
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: blur tombol X di-hook: " + blur);
+
+                      // segi delapan itu bayangan tombol yang tembus lewat kaca; tanpa outline tidak ada bayangan
+                      XposedBridge.hookAllMethods(View.class, "setOutlineProvider", new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              String name = param.thisObject.getClass().getName();
+                              if (!name.endsWith(".OplusClearAllButton") && !name.endsWith(".OplusCloseAllButton")) return;
+                              if (XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) param.args[0] = null;
+                          }
+                      });
 
                       int media = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.systemui.util.animation.TransitionLayout", cl), "dispatchDraw",
