@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 15
-                  versionName '1.5'
+                  versionCode 16
+                  versionName '1.6'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -352,17 +352,17 @@ jobs:
                           }
                       }).size();
 
-                      XC_MethodHook glassButton = new XC_MethodHook() {
+                      // latar bawaan tombol gelap, jadi diganti kaca yang sama dengan kartu di panel
+                      int clear = XposedBridge.hookAllMethods(View.class, "setBackgroundDrawable",
+                              new XC_MethodHook() {
                           @Override
-                          protected void afterHookedMethod(MethodHookParam param) {
-                              // latar tombol dipasang ulang oleh sistem, jadi kaca ditaruh di lapisan depan
-                              ((View) param.thisObject).setForeground(new ButtonGlass((View) param.thisObject, utils));
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              String name = param.thisObject.getClass().getName();
+                              if (!name.endsWith(".OplusClearAllButton") && !name.endsWith(".OplusCloseAllButton")) return;
+                              if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                              param.args[0] = new ButtonGlass((View) param.thisObject);
                           }
-                      };
-                      int clear = XposedBridge.hookAllConstructors(XposedHelpers.findClass(
-                              "com.oplus.systemui.notification.clearall.OplusClearAllButton", cl), glassButton).size()
-                              + XposedBridge.hookAllConstructors(XposedHelpers.findClass(
-                              "com.oplus.systemui.statusbar.notification.view.OplusCloseAllButton", cl), glassButton).size();
+                      }).size();
 
                       int media = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.systemui.util.animation.TransitionLayout", cl), "dispatchDraw",
@@ -519,18 +519,19 @@ jobs:
 
               private static class ButtonGlass extends Drawable {
                   private final View view;
-                  private final Class<?> utils;
 
-                  ButtonGlass(View v, Class<?> u) { view = v; utils = u; }
+                  ButtonGlass(View v) { view = v; }
 
                   @Override public void draw(Canvas canvas) {
-                      if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                       Shape s = new Shape();
                       s.dp = view.getResources().getDisplayMetrics().density;
-                      s.r = new RectF(getBounds());
-                      float radius = Math.min(s.r.width(), s.r.height()) / 2;
-                      s.path.addRoundRect(s.r, radius, radius, Path.Direction.CW);
-                      drawLockFill(canvas, s);
+                      RectF full = new RectF(getBounds());
+                      float radius = Math.min(full.width(), full.height()) / 2;
+                      s.path.addRoundRect(full, radius, radius, Path.Direction.CW);
+                      // ujung terang garis tepi ditarik ke dalam supaya kena lengkungan lingkaran
+                      float in = radius * 0.29f;
+                      s.r = new RectF(full.left + in, full.top + in, full.right - in, full.bottom - in);
+                      drawFill(canvas, s);
                       drawRim(canvas, s);
                   }
                   @Override public void setAlpha(int alpha) { }
