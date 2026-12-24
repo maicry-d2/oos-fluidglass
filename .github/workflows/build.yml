@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 14
-                  versionName '1.4'
+                  versionCode 15
+                  versionName '1.5'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -595,7 +595,10 @@ jobs:
                   s.dp = v.getResources().getDisplayMetrics().density;
                   s.r = new RectF(0, top, width, bottom);
                   float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
-                  if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * s.dp);
+                  // anak grup memang bersudut siku di sambungan, jangan dibulatkan
+                  Object row = rowOf(v);
+                  boolean child = row != null && isTrue(row, "isChildInGroup");
+                  if (!child && radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * s.dp);
                   s.path.addRoundRect(s.r, radii, Path.Direction.CW);
                   return s;
               }
