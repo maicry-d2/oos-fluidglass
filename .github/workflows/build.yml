@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 13
-                  versionName '1.3'
+                  versionCode 14
+                  versionName '1.4'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -242,7 +242,7 @@ jobs:
                               View v = (View) param.thisObject;
                               Object row = rowOf(v);
                               if (row == null || !XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")
-                                      || !(seeThrough(v, row) || (inGroup(row) && onLockscreen(v, row)))) return;
+                                      || !seeThrough(v, row)) return;
                               // buang latar gelap bawaan supaya sama bening dengan tile
                               param.setResult(null);
                               if (inGroup(row)) return;
@@ -259,8 +259,7 @@ jobs:
                               Object row = rowOf(v);
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               // pop-up dan layar kunci: latar asli tetap
-                              if (row != null && (seeThrough(v, row)
-                                    || (inGroup(row) && onLockscreen(v, row)))) return;
+                              if (row != null && seeThrough(v, row)) return;
                               Shape shape = shapeOfBackground(v);
                               if (shape == null) return;
                               Canvas canvas = (Canvas) param.args[0];
@@ -283,8 +282,6 @@ jobs:
                               if (shape == null) return;
                               if (seeThrough((View) param.thisObject, param.thisObject)) {
                                   drawFill((Canvas) param.args[0], shape);
-                              } else if (onLockscreen((View) param.thisObject, param.thisObject)) {
-                                  drawLockFill((Canvas) param.args[0], shape);
                               }
                           }
 
@@ -326,9 +323,9 @@ jobs:
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
-                              View v = (View) param.args[0];
-                              if (seeThrough(v, param.args[2]) || onLockscreen(v, param.args[2])) {
-                                  param.setResult(new ColorDrawable(0));
+                              Drawable stock = (Drawable) param.getResult();
+                              if (stock != null) {
+                                  param.setResult(new HeaderGlass(stock, (View) param.args[0], param.args[2]));
                               }
                           }
                       }).size();
@@ -490,6 +487,33 @@ jobs:
                   }
                   @Override public void setAlpha(int alpha) { }
                   @Override public void setColorFilter(ColorFilter f) { }
+                  @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+              }
+
+              // judul grup: bening di panel, buram terang di layar kunci, asli di pop-up
+              private static class HeaderGlass extends Drawable {
+                  private final Drawable stock;
+                  private final View view;
+                  private final Object row;
+
+                  HeaderGlass(Drawable d, View v, Object r) { stock = d; view = v; row = r; }
+
+                  @Override public void draw(Canvas canvas) {
+                      if (seeThrough(view, row)) return;
+                      stock.setBounds(getBounds());
+                      stock.draw(canvas);
+                      if (!onLockscreen(view, row)) return;
+                      Object background = XposedHelpers.getObjectField(row, "mBackgroundNormal");
+                      float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
+                      // hanya sudut atas, bawahnya menyambung ke isi grup
+                      java.util.Arrays.fill(radii, 4, 8, 0);
+                      Shape s = new Shape();
+                      s.r = new RectF(getBounds());
+                      s.path.addRoundRect(s.r, radii, Path.Direction.CW);
+                      drawLockFill(canvas, s);
+                  }
+                  @Override public void setAlpha(int alpha) { stock.setAlpha(alpha); invalidateSelf(); }
+                  @Override public void setColorFilter(ColorFilter f) { stock.setColorFilter(f); invalidateSelf(); }
                   @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
               }
 
