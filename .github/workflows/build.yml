@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 19
-                  versionName '1.9'
+                  versionCode 20
+                  versionName '2.0'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -136,6 +136,7 @@ jobs:
                   glassExtras(lpparam);
                   glassMedia(lpparam);
                   redOne(lpparam);
+                  roundCorners(lpparam);
               }
 
               // SystemUI mengatur ukuran kaca slider tetapi tidak menggambarnya
@@ -532,6 +533,40 @@ jobs:
                   @Override public void setAlpha(int alpha) { }
                   @Override public void setColorFilter(ColorFilter f) { }
                   @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+              }
+
+              // sudut notifikasi dibuat selengkung kartu media (bawaan 16dp)
+              private void roundCorners(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      int dp = (Integer) XposedHelpers.callStaticMethod(
+                              XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
+                              "getInt", "persist.sys.fluidglass_radius", 24);
+                      final float radius = Math.max(8, Math.min(40, dp))
+                              * Resources.getSystem().getDisplayMetrics().density;
+                      final Class<?> card = XposedHelpers.findClass(
+                              "com.android.systemui.statusbar.notification.row.ExpandableOutlineView",
+                              lpparam.classLoader);
+                      Class<?> state = XposedHelpers.findClass(
+                              "com.android.systemui.statusbar.notification.RoundableState", lpparam.classLoader);
+                      int made = XposedBridge.hookAllConstructors(state, new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              if (param.args.length > 2 && card.isInstance(param.args[0])
+                                      && param.args[2] instanceof Float) param.args[2] = radius;
+                          }
+                      }).size();
+                      int set = XposedBridge.hookAllMethods(state, "setMaxRadius", new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              if (card.isInstance(XposedHelpers.getObjectField(param.thisObject, "targetView"))) {
+                                  param.args[0] = radius;
+                              }
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: sudut di-hook: " + made + " " + set);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal sudut: " + t);
+                  }
               }
 
               // judul grup: bening di panel, buram terang di layar kunci, asli di pop-up
