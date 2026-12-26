@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 20
-                  versionName '2.0'
+                  versionCode 21
+                  versionName '2.1'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -301,7 +301,11 @@ jobs:
                               int bottom = XposedHelpers.getIntField(row, "mActualHeight")
                                       - XposedHelpers.getIntField(row, "mClipBottomAmount");
                               Object bg = XposedHelpers.getObjectField(row, "mBackgroundNormal");
-                              return shape((View) row, bg, top, ((View) row).getWidth(), bottom);
+                              Shape s = shape((View) row, bg, top, ((View) row).getWidth(), bottom);
+                              // grup yang dibuka dipotong dengan lengkungan halus, garis tepi harus ikut
+                              Path clip = (Path) XposedHelpers.callMethod(row, "getClipPath", true);
+                              if (s != null && clip != null && !clip.isEmpty()) s.path = new Path(clip);
+                              return s;
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: grup notifikasi di-hook: " + g);
