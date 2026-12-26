@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 18
-                  versionName '1.8'
+                  versionCode 19
+                  versionName '1.9'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -76,6 +76,8 @@ jobs:
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
+          import android.view.Gravity;
+          import android.graphics.Typeface;
           import android.widget.TextView;
           import android.view.ViewGroup;
           import android.text.style.ForegroundColorSpan;
@@ -392,6 +394,20 @@ jobs:
                           }
                       });
 
+                      // teks "Show less": tebalnya seperti judul notifikasi dan pas di tengah
+                      XposedBridge.hookAllConstructors(XposedHelpers.findClass(
+                              "com.oplus.systemui.statusbar.notification.view.OplusCloseAllButton", cl),
+                              new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              TextView text = (TextView) param.thisObject;
+                              text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                              text.setIncludeFontPadding(false);
+                              text.setGravity(Gravity.CENTER);
+                              text.setPadding(0, 0, 0, 0);
+                          }
+                      });
+
                       int media = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.systemui.util.animation.TransitionLayout", cl), "dispatchDraw",
                               new XC_MethodHook() {
@@ -559,7 +575,15 @@ jobs:
                       // ujung terang garis tepi ditarik ke dalam supaya kena lengkungan lingkaran
                       float in = radius * 0.29f;
                       s.r = new RectF(full.left + in, full.top + in, full.right - in, full.bottom - in);
-                      drawFill(canvas, s);
+                      // layar kunci: setebal kartu notifikasi (latar asli kartu + lapisan terang)
+                      if (isLocked(view)) {
+                          drawLockFill(canvas, s);
+                          Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
+                          base.setColor((lockFill * 2 / 3) << 24 | 0xD9D9D9);
+                          canvas.drawPath(s.path, base);
+                      } else {
+                          drawFill(canvas, s);
+                      }
                       drawRim(canvas, s);
                   }
                   @Override public void setAlpha(int alpha) { }
