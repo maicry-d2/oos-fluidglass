@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 25
-                  versionName '2.5'
+                  versionCode 26
+                  versionName '2.6'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -98,6 +98,7 @@ jobs:
           import android.graphics.Shader;
           import android.graphics.PixelFormat;
           import android.graphics.Bitmap;
+          import android.graphics.drawable.BitmapDrawable;
           import android.graphics.BitmapFactory;
           import android.graphics.Canvas;
           import android.graphics.Paint;
@@ -172,7 +173,7 @@ jobs:
                                   Resources res = ((View) param.thisObject).getResources();
                                   int id = res.getIdentifier("status_bar_qs_tile_inactive_fluid_glass_bg",
                                           "drawable", "com.android.systemui");
-                                  rim = BitmapFactory.decodeResource(res, id);
+                                  rim = thickness(BitmapFactory.decodeResource(res, id));
                                   if (rim == null) return;
                               }
                               drawCapsule((Canvas) param.args[0], rim, bg.getBounds(),
@@ -196,20 +197,21 @@ jobs:
                               Context ctx = (Context) param.args[0];
                               Resources res = ctx.getResources();
                               String name = res.getResourceEntryName((Integer) param.args[1]);
-                              // kaca kartu media 2x lebih pekat dari tile, disamakan
-                              if (name.equals("status_bar_qs_media_panel_fluid_glass_bg")) {
-                                  int keep = (Integer) XposedHelpers.callStaticMethod(
-                                          XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
-                                          "getInt", "persist.sys.fluidglass_media", 52);
-                                  Drawable media = (Drawable) param.getResult();
-                                  if (media != null) media.setAlpha(Math.max(0, Math.min(100, keep)) * 255 / 100);
+                              // satu ketebalan untuk tile bulat dan kartu media
+                              if (name.equals("status_bar_qs_tile_inactive_fluid_glass_bg")
+                                      || name.equals("status_bar_qs_media_panel_fluid_glass_bg")) {
+                                  Object art = param.getResult();
+                                  if (art instanceof BitmapDrawable) {
+                                      Bitmap changed = thickness(((BitmapDrawable) art).getBitmap());
+                                      param.setResult(new BitmapDrawable(res, changed));
+                                  }
                                   return;
                               }
                               if (!name.startsWith("status_bar_qs_highlighttile_") || name.contains("_icon_")) return;
                               int id = res.getIdentifier(name.replace("highlighttile", "tile"),
                                       "drawable", "com.android.systemui");
                               Bitmap b = BitmapFactory.decodeResource(res, id);
-                              if (b != null) param.setResult(new Capsule(b));
+                              if (b != null) param.setResult(new Capsule(thickness(b)));
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: tile besar di-hook: " + n);
@@ -233,6 +235,33 @@ jobs:
               }
 
               // ujung = setengah lingkaran, bagian tengah = garis tengah yang diregangkan
+              // ketebalan lapisan kaca semua tile (persist.sys.fluidglass_tile, bawaan 13 = asli).
+              // Hanya bagian tengah yang diubah, garis tepi yang terang dipertahankan.
+              private static Bitmap thickness(Bitmap art) {
+                  if (art == null) return null;
+                  int target = 13;
+                  try {
+                      target = (Integer) XposedHelpers.callStaticMethod(
+                              Class.forName("android.os.SystemProperties"), "getInt", "persist.sys.fluidglass_tile", 13);
+                  } catch (Throwable ignored) { }
+                  target = Math.max(0, Math.min(255, target));
+                  int w = art.getWidth(), h = art.getHeight();
+                  int[] px = new int[w * h];
+                  art.getPixels(px, 0, w, 0, 0, w, h);
+                  int base = px[h / 2 * w + w / 2] >>> 24;
+                  if (base == 0 || base == target) return art;
+                  for (int i = 0; i < px.length; i++) {
+                      int a = px[i] >>> 24;
+                      // tepi halus diskalakan, sisanya digeser sebesar selisih
+                      int to = a < base ? a * target / base : a + target - base;
+                      px[i] = Math.max(0, Math.min(255, to)) << 24 | (px[i] & 0xFFFFFF);
+                  }
+                  Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                  out.setPixels(px, 0, w, 0, 0, w, h);
+                  out.setDensity(art.getDensity());
+                  return out;
+              }
+
               private static void drawCapsule(Canvas canvas, Bitmap b, Rect to, Paint p) {
                   int w = b.getWidth(), h = b.getHeight();
                   int cap = Math.min(to.width(), to.height()) / 2;
