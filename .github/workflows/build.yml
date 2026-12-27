@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 23
-                  versionName '2.3'
+                  versionCode 24
+                  versionName '2.4'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -143,11 +143,24 @@ jobs:
 
               // SystemUI mengatur ukuran kaca slider tetapi tidak menggambarnya
               private void fixSlider(XC_LoadPackage.LoadPackageParam lpparam) {
+                  final ClassLoader cl = lpparam.classLoader;
                   try {
                       Class<?> c = XposedHelpers.findClass(
                               "com.oplus.systemui.qs.base.seek.OplusQsVerticalSeekBar", lpparam.classLoader);
                       int n = XposedBridge.hookAllMethods(c, "onDraw", new XC_MethodHook() {
                           private Bitmap rim;
+
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              if (!XposedHelpers.getBooleanField(param.thisObject, "isFluidGlassMode")) return;
+                              // lapisan bawaan slider 3x lebih pekat dari tile, default-nya dibuang
+                              Drawable stock = (Drawable) XposedHelpers.callMethod(param.thisObject, "getFluidGlassBg");
+                              if (stock == null) return;
+                              int keep = (Integer) XposedHelpers.callStaticMethod(
+                                      XposedHelpers.findClass("android.os.SystemProperties", cl),
+                                      "getInt", "persist.sys.fluidglass_slider", 0);
+                              stock.setAlpha(Math.max(0, Math.min(100, keep)) * 255 / 100);
+                          }
 
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
