@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 22
-                  versionName '2.2'
+                  versionCode 23
+                  versionName '2.3'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -583,6 +583,11 @@ jobs:
                               XposedHelpers.findClass("android.os.SystemProperties", cl),
                               "getInt", "persist.sys.fluidglass_folder", 13);
                       final int light = Math.max(0, Math.min(255, level));
+                      // sisa kepekatan latar bawaan folder, 0-100 persen
+                      int keep = (Integer) XposedHelpers.callStaticMethod(
+                              XposedHelpers.findClass("android.os.SystemProperties", cl),
+                              "getInt", "persist.sys.fluidglass_folder_alpha", 40);
+                      final int alpha = Math.max(0, Math.min(100, keep)) * 255 / 100;
                       Class<?> background = XposedHelpers.findClass(
                               "com.android.launcher3.folder.OplusPreviewBackground", cl);
                       // folder yang latarnya berupa lapisan sendiri (blur)
@@ -596,8 +601,18 @@ jobs:
                       // folder yang latarnya digambar langsung
                       int draw = XposedBridge.hookAllMethods(background, "drawBackground", new XC_MethodHook() {
                           @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              if (param.args[0] instanceof Canvas) {
+                                  param.setObjectExtra("save",
+                                          ((Canvas) param.args[0]).saveLayerAlpha(null, alpha));
+                              }
+                          }
+
+                          @Override
                           protected void afterHookedMethod(MethodHookParam param) {
                               if (!(param.args[0] instanceof Canvas)) return;
+                              Object save = param.getObjectExtra("save");
+                              if (save != null) ((Canvas) param.args[0]).restoreToCount((Integer) save);
                               View bg = (View) XposedHelpers.getObjectField(param.thisObject, "mBgView");
                               if (bg != null && bg.getParent() != null && bg.getVisibility() == View.VISIBLE) return;
                               Rect to = (Rect) XposedHelpers.callMethod(param.thisObject, "getBackgroundRect");
@@ -607,7 +622,23 @@ jobs:
                               drawFolder((Canvas) param.args[0], to, radius, cl, light);
                           }
                       }).size();
-                      XposedBridge.log("FluidGlass: folder di-hook: " + layer + " " + draw);
+                      // latar folder yang berupa lapisan sendiri ikut dibuat lebih bening, tepinya tidak
+                      int view = XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                              "com.android.launcher3.folder.FolderRoundImageView", cl), "onDraw",
+                              new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              param.setObjectExtra("save",
+                                      ((Canvas) param.args[0]).saveLayerAlpha(null, alpha));
+                          }
+
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              Object save = param.getObjectExtra("save");
+                              if (save != null) ((Canvas) param.args[0]).restoreToCount((Integer) save);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: folder di-hook: " + layer + " " + draw + " " + view);
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal folder: " + t);
                   }
