@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 24
-                  versionName '2.4'
+                  versionCode 25
+                  versionName '2.5'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -186,7 +186,7 @@ jobs:
               }
 
               // ujung tile besar dibuat bulat penuh, memakai kaca tile bulat bawaan
-              private void fixBigTiles(XC_LoadPackage.LoadPackageParam lpparam) {
+              private void fixBigTiles(final XC_LoadPackage.LoadPackageParam lpparam) {
                   try {
                       Class<?> c = XposedHelpers.findClass(
                               "com.oplus.systemui.qs.base.util.FluidGlassResourceUtil", lpparam.classLoader);
@@ -196,6 +196,15 @@ jobs:
                               Context ctx = (Context) param.args[0];
                               Resources res = ctx.getResources();
                               String name = res.getResourceEntryName((Integer) param.args[1]);
+                              // kaca kartu media 2x lebih pekat dari tile, disamakan
+                              if (name.equals("status_bar_qs_media_panel_fluid_glass_bg")) {
+                                  int keep = (Integer) XposedHelpers.callStaticMethod(
+                                          XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
+                                          "getInt", "persist.sys.fluidglass_media", 52);
+                                  Drawable media = (Drawable) param.getResult();
+                                  if (media != null) media.setAlpha(Math.max(0, Math.min(100, keep)) * 255 / 100);
+                                  return;
+                              }
                               if (!name.startsWith("status_bar_qs_highlighttile_") || name.contains("_icon_")) return;
                               int id = res.getIdentifier(name.replace("highlighttile", "tile"),
                                       "drawable", "com.android.systemui");
