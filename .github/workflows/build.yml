@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 27
-                  versionName '2.7'
+                  versionCode 28
+                  versionName '2.8'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -197,9 +197,10 @@ jobs:
                               Context ctx = (Context) param.args[0];
                               Resources res = ctx.getResources();
                               String name = res.getResourceEntryName((Integer) param.args[1]);
-                              // satu ketebalan untuk tile bulat dan kartu media
+                              // satu ketebalan untuk tile bulat, kartu media, dan tombol atas
                               if (name.equals("status_bar_qs_tile_inactive_fluid_glass_bg")
-                                      || name.equals("status_bar_qs_media_panel_fluid_glass_bg")) {
+                                      || name.equals("status_bar_qs_media_panel_fluid_glass_bg")
+                                      || name.equals("oplus_quick_entrance_fluid_glass_bg")) {
                                   Object art = param.getResult();
                                   if (art instanceof BitmapDrawable) {
                                       Bitmap changed = thickness(((BitmapDrawable) art).getBitmap());
