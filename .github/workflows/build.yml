@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 26
-                  versionName '2.6'
+                  versionCode 27
+                  versionName '2.7'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -550,7 +550,6 @@ jobs:
                               "com.oplus.systemui.common.clock.OplusClockExImpl", lpparam.classLoader), "setTextWithRedOneStyle", new XC_MethodHook() {
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
-                              if (!XposedHelpers.getBooleanField(param.thisObject, "mIsDateTimePanel")) return;
                               TextView clock = (TextView) param.args[0];
                               SpannableString text = new SpannableString((CharSequence) param.args[1]);
                               int id = clock.getResources().getIdentifier(
