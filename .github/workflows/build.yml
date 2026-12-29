@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 38
-                  versionName '3.8'
+                  versionCode 39
+                  versionName '3.9'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -343,6 +343,7 @@ jobs:
                               Object save = param.getObjectExtra("save");
                               if (save != null) canvas.restoreToCount((Integer) save);
                               reportLockCard(v);
+                              flattenCard(v);
                               Shape shape = save != null ? rounder(v) : shapeOfBackground(v);
                               if (shape == null) return;
                               // layar kunci: dibuat buram terang seperti tombol senter dan kamera
@@ -728,52 +729,64 @@ jobs:
               }
 
               // blur notifikasi layar kunci tanpa pewarna gelap, seperti tombol senter
+              // warna asli tiap setelan blur kartu, untuk dikembalikan saat layar terbuka
+              private static final java.util.WeakHashMap<Object, Object[]> tints =
+                      new java.util.WeakHashMap<>();
+              private static Object noTint;
+              private static boolean flattenFailed;
+
               private void clearLockTint(XC_LoadPackage.LoadPackageParam lpparam) {
                   try {
                       final ClassLoader cl = lpparam.classLoader;
                       if ((Integer) XposedHelpers.callStaticMethod(
                               XposedHelpers.findClass("android.os.SystemProperties", cl),
                               "getInt", "persist.sys.fluidglass_lock_clear", 1) == 0) return;
-                      final Object none = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(
+                      noTint = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(
                               "com.oplusos.systemui.common.blurability.BlurMixConfig$None", cl), "INSTANCE");
-                      int made = XposedBridge.hookAllMethods(XposedHelpers.findClass(
-                              "com.oplusos.systemui.common.blurability.platformblur.KeyguardStackingBlurConfig", cl),
-                              "createBlurConfigs", new XC_MethodHook() {
-                          @Override
-                          protected void afterHookedMethod(MethodHookParam param) {
-                              if (!(param.getResult() instanceof java.util.Map)) return;
-                              for (Object card : ((java.util.Map<?, ?>) param.getResult()).values()) {
-                                  clearCard(card, none);
-                              }
-                          }
-                      }).size();
-                      // warna diisi ulang saat tema berubah
-                      int update = XposedBridge.hookAllMethods(XposedHelpers.findClass(
-                              "com.oplusos.systemui.common.blurability.platformblur.MultiPlatformBlurHelper", cl),
-                              "updateCardPlatformMixConfig", new XC_MethodHook() {
-                          @Override
-                          protected void afterHookedMethod(MethodHookParam param) {
-                              Object map = XposedHelpers.getObjectField(param.thisObject, "configMap");
-                              if (!(map instanceof java.util.Map)) return;
-                              for (Object card : ((java.util.Map<?, ?>) map).values()) clearCard(card, none);
-                              XposedHelpers.callMethod(param.thisObject, "applyBlurConfig");
-                          }
-                      }).size();
-                      XposedBridge.log("FluidGlass: blur layar kunci di-hook: " + made + " " + update);
+                      XposedBridge.log("FluidGlass: blur layar kunci aktif");
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal blur layar kunci: " + t);
                   }
               }
 
-              private static void clearCard(Object card, Object none) {
-                  if (!cardLogged) {
-                      cardLogged = true;
-                      XposedBridge.log("FluidGlass: warna blur layar kunci "
-                              + XposedHelpers.callMethod(card, "getPlatformMixConfig") + " "
-                              + XposedHelpers.callMethod(card, "getBlurColor"));
+              // lepas campuran warna abu-abu dari setelan blur yang benar-benar dipakai kartu
+              private static void flattenCard(View v) {
+                  if (noTint == null) return;
+                  try {
+                      Object ext = XposedHelpers.getObjectField(v, "mExt");
+                      Object proxy = XposedHelpers.callMethod(ext, "getViewBlurProxy");
+                      if (proxy == null) return;
+                      Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
+                      if (config == null) return;
+                      Object mix = XposedHelpers.getObjectField(config, "platformMixConfig");
+                      if (isLocked(v)) {
+                          if (mix == noTint) return;
+                          boolean first = !tints.containsKey(config);
+                          tints.put(config, new Object[] {mix, XposedHelpers.getObjectField(config, "blurColor")});
+                          XposedHelpers.setObjectField(config, "platformMixConfig", noTint);
+                          XposedHelpers.callMethod(config, "setBlurColor", 0);
+                          XposedHelpers.callMethod(proxy, "applyBlurConfig");
+                          if (first) {
+                              v.postInvalidate();
+                              if (!cardLogged) {
+                                  cardLogged = true;
+                                  XposedBridge.log("FluidGlass: warna kartu kunci dilepas " + mix);
+                              }
+                          }
+                      } else if (mix == noTint) {
+                          Object[] old = tints.remove(config);
+                          if (old == null) return;
+                          XposedHelpers.setObjectField(config, "platformMixConfig", old[0]);
+                          XposedHelpers.setObjectField(config, "blurColor", old[1]);
+                          XposedHelpers.callMethod(proxy, "applyBlurConfig");
+                          v.postInvalidate();
+                      }
+                  } catch (Throwable t) {
+                      if (!flattenFailed) {
+                          flattenFailed = true;
+                          XposedBridge.log("FluidGlass: gagal lepas warna kartu: " + t);
+                      }
                   }
-                  XposedHelpers.setObjectField(card, "platformMixConfig", none);
-                  XposedHelpers.callMethod(card, "setBlurColor", 0);
               }
 
               // sekali saja: catat bagaimana kartu layar kunci digambar
