@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 36
-                  versionName '3.6'
+                  versionCode 37
+                  versionName '3.7'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -116,6 +116,9 @@ jobs:
           public class Hook implements IXposedHookLoadPackage {
               private static int fill = 13;
               private static int lockFill = 48;
+              private static final java.util.WeakHashMap<View, java.lang.ref.WeakReference<Object>> lockProxies =
+                      new java.util.WeakHashMap<>();
+              private static final java.util.WeakHashMap<View, Boolean> lockState = new java.util.WeakHashMap<>();
 
               @Override
               public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -340,6 +343,7 @@ jobs:
                               Canvas canvas = (Canvas) param.args[0];
                               Object save = param.getObjectExtra("save");
                               if (save != null) canvas.restoreToCount((Integer) save);
+                              refreshLockBlur(v);
                               Shape shape = save != null ? rounder(v) : shapeOfBackground(v);
                               if (shape == null) return;
                               // layar kunci: dibuat buram terang seperti tombol senter dan kamera
@@ -731,29 +735,65 @@ jobs:
                       if ((Integer) XposedHelpers.callStaticMethod(
                               XposedHelpers.findClass("android.os.SystemProperties", cl),
                               "getInt", "persist.sys.fluidglass_lock_clear", 1) == 0) return;
-                      final Object none = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(
-                              "com.oplusos.systemui.common.blurability.BlurMixConfig$None", cl), "INSTANCE");
-                      Class<?> config = XposedHelpers.findClass(
-                              "com.oplusos.systemui.common.blurability.platformblur.KeyguardStackingBlurConfig", cl);
-                      int mix = XposedBridge.hookAllMethods(config, "createPlatformMixConfig", new XC_MethodHook() {
+                      int n = XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                              "com.oplusos.systemui.common.blurability.ViewBlurProxy", cl),
+                              "applyConfigToMotionBlur", new XC_MethodHook() {
+                          private boolean logged;
+
                           @Override
                           protected void beforeHookedMethod(MethodHookParam param) {
-                              param.setResult(none);
+                              View view = (View) XposedHelpers.getObjectField(param.thisObject, "view");
+                              if (!view.getClass().getSimpleName().equals("NotificationBackgroundView")) return;
+                              boolean locked = isLocked(view);
+                              lockProxies.put(view, new java.lang.ref.WeakReference<Object>(param.thisObject));
+                              lockState.put(view, locked);
+                              if (!locked) return;
+                              Object config = XposedHelpers.getObjectField(param.thisObject, "blurConfig");
+                              Object mix = XposedHelpers.callMethod(config, "getMotionBlurMixConfig");
+                              int color = (Integer) XposedHelpers.callMethod(config, "getBlurColor");
+                              if (!logged) {
+                                  logged = true;
+                                  XposedBridge.log("FluidGlass: warna blur layar kunci " + mix + " " + color);
+                              }
+                              // dikosongkan hanya selama diterapkan, panel dan pop-up tidak ikut
+                              param.setObjectExtra("config", config);
+                              param.setObjectExtra("mix", mix);
+                              param.setObjectExtra("color", color);
+                              XposedHelpers.setObjectField(config, "motionBlurMixConfig", null);
+                              XposedHelpers.callMethod(config, "setBlurColor", 0);
                           }
-                      }).size();
-                      int color = XposedBridge.hookAllMethods(config, "createBlurConfigs", new XC_MethodHook() {
+
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
-                              if (!(param.getResult() instanceof java.util.Map)) return;
-                              for (Object card : ((java.util.Map<?, ?>) param.getResult()).values()) {
-                                  XposedHelpers.callMethod(card, "setBlurColor", 0);
-                              }
+                              Object config = param.getObjectExtra("config");
+                              if (config == null) return;
+                              XposedHelpers.setObjectField(config, "motionBlurMixConfig", param.getObjectExtra("mix"));
+                              XposedHelpers.callMethod(config, "setBlurColor", param.getObjectExtra("color"));
                           }
                       }).size();
-                      XposedBridge.log("FluidGlass: blur layar kunci di-hook: " + mix + " " + color);
+                      XposedBridge.log("FluidGlass: blur layar kunci di-hook: " + n);
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal blur layar kunci: " + t);
                   }
+              }
+
+              // terapkan ulang blur kalau keadaan terkunci berubah
+              private static void refreshLockBlur(final View v) {
+                  java.lang.ref.WeakReference<Object> ref = lockProxies.get(v);
+                  if (ref == null) return;
+                  final Object proxy = ref.get();
+                  boolean locked = isLocked(v);
+                  if (proxy == null || Boolean.valueOf(locked).equals(lockState.get(v))) return;
+                  lockState.put(v, locked);
+                  v.post(new Runnable() {
+                      @Override public void run() {
+                          try {
+                              XposedHelpers.callMethod(proxy, "applyBlurConfig");
+                          } catch (Throwable t) {
+                              XposedBridge.log("FluidGlass: gagal terapkan blur: " + t);
+                          }
+                      }
+                  });
               }
 
               // latar kaca di belakang ikon dock, sama seperti folder
