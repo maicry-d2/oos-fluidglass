@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 41
-                  versionName '4.1'
+                  versionCode 42
+                  versionName '4.2'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -419,7 +419,8 @@ jobs:
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               Drawable stock = (Drawable) param.getResult();
                               if (stock != null) {
-                                  param.setResult(new HeaderGlass(stock, (View) param.args[0], param.args[2]));
+                                  param.setResult(new HeaderGlass(stock, (View) param.args[0], param.args[2],
+                                          param.thisObject));
                               }
                           }
                       }).size();
@@ -754,8 +755,32 @@ jobs:
                   if (noTint == null) return;
                   try {
                       Object ext = XposedHelpers.getObjectField(v, "mExt");
-                      Object proxy = XposedHelpers.callMethod(ext, "getViewBlurProxy");
-                      if (proxy == null) return;
+                      flatten(v, XposedHelpers.callMethod(ext, "getViewBlurProxy"));
+                  } catch (Throwable t) {
+                      flattenError(t);
+                  }
+              }
+
+              // judul grup yang dibuka punya blur sendiri, terpisah dari kartu
+              private static void flattenHeader(View v, Object containerExt) {
+                  if (noTint == null) return;
+                  try {
+                      Object manager = XposedHelpers.getObjectField(containerExt, "viewBlurManager");
+                      flatten(v, XposedHelpers.callMethod(manager, "getBlurProxyForView", v));
+                  } catch (Throwable t) {
+                      flattenError(t);
+                  }
+              }
+
+              private static void flattenError(Throwable t) {
+                  if (flattenFailed) return;
+                  flattenFailed = true;
+                  XposedBridge.log("FluidGlass: gagal lepas warna kartu: " + t);
+              }
+
+              private static void flatten(View v, Object proxy) {
+                  if (proxy == null) return;
+                  try {
                       Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
                       if (config == null) return;
                       Object mix = XposedHelpers.getObjectField(config, "platformMixConfig");
@@ -782,10 +807,7 @@ jobs:
                           v.postInvalidate();
                       }
                   } catch (Throwable t) {
-                      if (!flattenFailed) {
-                          flattenFailed = true;
-                          XposedBridge.log("FluidGlass: gagal lepas warna kartu: " + t);
-                      }
+                      flattenError(t);
                   }
               }
 
@@ -912,17 +934,17 @@ jobs:
                   private final Drawable stock;
                   private final View view;
                   private final Object row;
+                  private final Object ext;
 
-                  HeaderGlass(Drawable d, View v, Object r) { stock = d; view = v; row = r; }
+                  HeaderGlass(Drawable d, View v, Object r, Object e) { stock = d; view = v; row = r; ext = e; }
 
                   @Override public void draw(Canvas canvas) {
                       if (seeThrough(view, row)) return;
-                      if (!onLockscreen(view, row)) {
-                          stock.setBounds(getBounds());
-                          stock.draw(canvas);
-                          return;
-                      }
-                      // layar kunci: satu lapisan terang, sama seperti isi grup di bawahnya
+                      // layar kunci: sama seperti kartu, blur tanpa warna abu lalu satu lapisan terang
+                      flattenHeader(view, ext);
+                      stock.setBounds(getBounds());
+                      stock.draw(canvas);
+                      if (!onLockscreen(view, row)) return;
                       Object background = XposedHelpers.getObjectField(row, "mBackgroundNormal");
                       float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
                       java.util.Arrays.fill(radii, 4, 8, 0);
