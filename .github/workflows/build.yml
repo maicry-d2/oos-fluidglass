@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 35
-                  versionName '3.5'
+                  versionCode 36
+                  versionName '3.6'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -128,6 +128,7 @@ jobs:
                   force(lpparam, "com.oplus.deviceplugin.sdk.utils.FluidGlassFeature", "isSupportFluidGlass");
                   fixSlider(lpparam);
                   fixBigTiles(lpparam);
+                  clearLockTint(lpparam);
                   // kecerahan kartu notifikasi, 0-255
                   fill = (Integer) XposedHelpers.callStaticMethod(
                           XposedHelpers.findClass("android.os.SystemProperties", lpparam.classLoader),
@@ -720,6 +721,38 @@ jobs:
                       XposedBridge.log("FluidGlass: folder di-hook: " + layer + " " + draw + " " + view);
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal folder: " + t);
+                  }
+              }
+
+              // blur notifikasi layar kunci tanpa pewarna gelap, seperti tombol senter
+              private void clearLockTint(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      final ClassLoader cl = lpparam.classLoader;
+                      if ((Integer) XposedHelpers.callStaticMethod(
+                              XposedHelpers.findClass("android.os.SystemProperties", cl),
+                              "getInt", "persist.sys.fluidglass_lock_clear", 1) == 0) return;
+                      final Object none = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(
+                              "com.oplusos.systemui.common.blurability.BlurMixConfig$None", cl), "INSTANCE");
+                      Class<?> config = XposedHelpers.findClass(
+                              "com.oplusos.systemui.common.blurability.platformblur.KeyguardStackingBlurConfig", cl);
+                      int mix = XposedBridge.hookAllMethods(config, "createPlatformMixConfig", new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              param.setResult(none);
+                          }
+                      }).size();
+                      int color = XposedBridge.hookAllMethods(config, "createBlurConfigs", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (!(param.getResult() instanceof java.util.Map)) return;
+                              for (Object card : ((java.util.Map<?, ?>) param.getResult()).values()) {
+                                  XposedHelpers.callMethod(card, "setBlurColor", 0);
+                              }
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: blur layar kunci di-hook: " + mix + " " + color);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal blur layar kunci: " + t);
                   }
               }
 
