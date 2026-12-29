@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 42
-                  versionName '4.2'
+                  versionCode 43
+                  versionName '4.3'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -972,12 +972,9 @@ jobs:
                       // ujung terang garis tepi ditarik ke dalam supaya kena lengkungan lingkaran
                       float in = radius * 0.29f;
                       s.r = new RectF(full.left + in, full.top + in, full.right - in, full.bottom - in);
-                      // layar kunci: setebal kartu notifikasi (latar asli kartu + lapisan terang)
+                      // layar kunci: satu lapisan terang, sama seperti kartu notifikasi
                       if (isLocked(view)) {
                           drawLockFill(canvas, s);
-                          Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
-                          base.setColor((lockFill * 2 / 3) << 24 | 0xD9D9D9);
-                          canvas.drawPath(s.path, base);
                       } else {
                           drawFill(canvas, s);
                       }
