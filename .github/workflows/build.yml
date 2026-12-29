@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 30
-                  versionName '3.0'
+                  versionCode 31
+                  versionName '3.1'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -305,8 +305,17 @@ jobs:
                           protected void beforeHookedMethod(MethodHookParam param) {
                               View v = (View) param.thisObject;
                               Object row = rowOf(v);
-                              if (row == null || !XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")
-                                      || !seeThrough(v, row)) return;
+                              if (row == null || !XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
+                              if (!seeThrough(v, row)) {
+                                  // latar pop-up/layar kunci lebih bulat dari garisnya: dipotong satu bentuk
+                                  Shape card = inGroup(row) ? null : rounder(v);
+                                  if (card != null) {
+                                      Canvas canvas = (Canvas) param.args[0];
+                                      param.setObjectExtra("save", canvas.save());
+                                      canvas.clipPath(card.path);
+                                  }
+                                  return;
+                              }
                               // buang latar gelap bawaan supaya sama bening dengan tile
                               param.setResult(null);
                               if (inGroup(row)) return;
@@ -324,9 +333,11 @@ jobs:
                               if (!XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               // pop-up dan layar kunci: latar asli tetap
                               if (row != null && seeThrough(v, row)) return;
-                              Shape shape = shapeOfBackground(v);
-                              if (shape == null) return;
                               Canvas canvas = (Canvas) param.args[0];
+                              Object save = param.getObjectExtra("save");
+                              if (save != null) canvas.restoreToCount((Integer) save);
+                              Shape shape = save != null ? rounder(v) : shapeOfBackground(v);
+                              if (shape == null) return;
                               // layar kunci: dibuat buram terang seperti tombol senter dan kamera
                               if (row != null && onLockscreen(v, row)) {
                                   drawLockFill(canvas, shape);
@@ -848,6 +859,17 @@ jobs:
                   return shape(v, v, top, width, bottom);
               }
 
+              private static Shape rounder(View v) {
+                  Shape s = shapeOfBackground(v);
+                  if (s == null) return null;
+                  float[] radii = ((float[]) XposedHelpers.getObjectField(v, "mCornerRadii")).clone();
+                  if (radii[0] <= 0 && radii[4] <= 0) java.util.Arrays.fill(radii, 16 * s.dp);
+                  for (int i = 0; i < radii.length; i++) radii[i] *= 1.2f;
+                  s.path = new Path();
+                  s.path.addRoundRect(s.r, radii, Path.Direction.CW);
+                  return s;
+              }
+              
               private static Shape shape(View v, Object background, int top, int width, int bottom) {
                   if (width <= 0 || bottom <= top) return null;
                   Shape s = new Shape();
