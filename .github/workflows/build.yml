@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 33
-                  versionName '3.3'
+                  versionCode 34
+                  versionName '3.4'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -726,6 +726,9 @@ jobs:
                               "persist.sys.fluidglass_dock", 40);
                       if (level <= 0) return;
                       final int light = Math.min(255, level);
+                      // lengkungan sudut dalam dp; 20 mirip folder
+                      final int corner = Math.max(8, Math.min(40, (Integer) XposedHelpers.callStaticMethod(props,
+                              "getInt", "persist.sys.fluidglass_dock_radius", 20)));
                       int n = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.launcher3.Hotseat", cl), "dispatchDraw", new XC_MethodHook() {
                           @Override
@@ -739,7 +742,7 @@ jobs:
                               if (area == null) return;
                               float dp = dock.getResources().getDisplayMetrics().density;
                               area.inset(-Math.round(10 * dp), -Math.round(12 * dp));
-                              drawFolder((Canvas) param.args[0], area, 30 * dp, cl, light);
+                              drawFolder((Canvas) param.args[0], area, corner * dp, cl, light);
                           }
                       }).size();
                       XposedBridge.log("FluidGlass: dock di-hook: " + n);
