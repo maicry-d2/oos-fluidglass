@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 31
-                  versionName '3.1'
+                  versionCode 32
+                  versionName '3.2'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -119,7 +119,10 @@ jobs:
 
               @Override
               public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
-                  if (lpparam.packageName.equals("com.android.launcher")) glassFolders(lpparam);
+                  if (lpparam.packageName.equals("com.android.launcher")) {
+                      glassFolders(lpparam);
+                      glassDock(lpparam);
+                  }
                   if (!lpparam.packageName.equals("com.android.systemui")) return;
                   force(lpparam, "com.oplusos.systemui.common.util.FluidGlassUtils", "isSupported");
                   force(lpparam, "com.oplus.deviceplugin.sdk.utils.FluidGlassFeature", "isSupportFluidGlass");
@@ -713,6 +716,65 @@ jobs:
                   }
               }
 
+              // latar kaca di belakang ikon dock, sama seperti folder
+              private void glassDock(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      final ClassLoader cl = lpparam.classLoader;
+                      Class<?> props = XposedHelpers.findClass("android.os.SystemProperties", cl);
+                      if ((Integer) XposedHelpers.callStaticMethod(props, "getInt",
+                              "persist.sys.fluidglass_dock", 1) == 0) return;
+                      int level = (Integer) XposedHelpers.callStaticMethod(props, "getInt",
+                              "persist.sys.fluidglass_folder", 13);
+                      final int light = Math.max(0, Math.min(255, level));
+                      int n = XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                              "com.android.launcher3.Hotseat", cl), "dispatchDraw", new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam param) {
+                              ViewGroup dock = (ViewGroup) param.thisObject;
+                              // dock samping (lanskap) dibiarkan
+                              if (dock.getWidth() <= dock.getHeight()) return;
+                              Rect area = dockArea(dock);
+                              if (area == null) return;
+                              float dp = dock.getResources().getDisplayMetrics().density;
+                              area.inset(-Math.round(10 * dp), -Math.round(12 * dp));
+                              drawFolder((Canvas) param.args[0], area, 30 * dp, cl, light);
+                          }
+                      }).size();
+                      XposedBridge.log("FluidGlass: dock di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal dock: " + t);
+                  }
+              }
+              
+              // kotak yang melingkupi semua ikon dock
+              private static Rect dockArea(ViewGroup dock) {
+                  for (int i = 0; i < dock.getChildCount(); i++) {
+                      if (!dock.getChildAt(i).getClass().getSimpleName().contains("ShortcutAndWidgetContainer")) continue;
+                      ViewGroup icons = (ViewGroup) dock.getChildAt(i);
+                      Rect icon = null;
+                      int left = Integer.MAX_VALUE, right = Integer.MIN_VALUE, top = 0;
+                      for (int j = 0; j < icons.getChildCount(); j++) {
+                          View child = icons.getChildAt(j);
+                          if (child.getVisibility() == View.GONE) continue;
+                          left = Math.min(left, child.getLeft() + child.getWidth() / 2);
+                          right = Math.max(right, child.getLeft() + child.getWidth() / 2);
+                          if (icon != null) continue;
+                          try {
+                              Rect found = new Rect();
+                              XposedHelpers.callMethod(child, "getIconBounds", found);
+                              if (found.width() > 0) {
+                                  icon = found;
+                                  top = icons.getTop() + child.getTop() + found.top;
+                              }
+                          } catch (Throwable ignored) { }
+                      }
+                      if (icon == null) return null;
+                      return new Rect(icons.getLeft() + left - icon.width() / 2, top,
+                              icons.getLeft() + right + icon.width() / 2, top + icon.height());
+                  }
+                  return null;
+              }
+              
               private static void drawFolder(Canvas canvas, Rect to, float radius, ClassLoader cl, int light) {
                   if (to.width() <= 0 || to.height() <= 0) return;
                   Shape s = new Shape();
