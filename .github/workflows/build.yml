@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 34
-                  versionName '3.4'
+                  versionCode 35
+                  versionName '3.5'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -358,13 +358,20 @@ jobs:
                           protected void beforeHookedMethod(MethodHookParam param) {
                               Shape shape = groupShape(param.thisObject);
                               if (shape == null) return;
+                              Canvas canvas = (Canvas) param.args[0];
                               if (seeThrough((View) param.thisObject, param.thisObject)) {
-                                  drawFill((Canvas) param.args[0], shape);
+                                  drawFill(canvas, shape);
+                              } else {
+                                  // latar pop-up/layar kunci jangan menyembul di luar garis tepi
+                                  param.setObjectExtra("save", canvas.save());
+                                  canvas.clipPath(shape.path);
                               }
                           }
 
                           @Override
                           protected void afterHookedMethod(MethodHookParam param) {
+                              Object save = param.getObjectExtra("save");
+                              if (save != null) ((Canvas) param.args[0]).restoreToCount((Integer) save);
                               Shape shape = groupShape(param.thisObject);
                               if (shape != null) drawRim((Canvas) param.args[0], shape);
                           }
