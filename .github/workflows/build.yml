@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 32
-                  versionName '3.2'
+                  versionCode 33
+                  versionName '3.3'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -721,16 +721,18 @@ jobs:
                   try {
                       final ClassLoader cl = lpparam.classLoader;
                       Class<?> props = XposedHelpers.findClass("android.os.SystemProperties", cl);
-                      if ((Integer) XposedHelpers.callStaticMethod(props, "getInt",
-                              "persist.sys.fluidglass_dock", 1) == 0) return;
+                      // 0 mematikan dock kaca; 40 setara terang folder
                       int level = (Integer) XposedHelpers.callStaticMethod(props, "getInt",
-                              "persist.sys.fluidglass_folder", 13);
-                      final int light = Math.max(0, Math.min(255, level));
+                              "persist.sys.fluidglass_dock", 40);
+                      if (level <= 0) return;
+                      final int light = Math.min(255, level);
                       int n = XposedBridge.hookAllMethods(XposedHelpers.findClass(
                               "com.android.launcher3.Hotseat", cl), "dispatchDraw", new XC_MethodHook() {
                           @Override
                           protected void beforeHookedMethod(MethodHookParam param) {
                               ViewGroup dock = (ViewGroup) param.thisObject;
+                              // mode gelap paksa membalik warna kaca jadi hitam
+                              dock.setForceDarkAllowed(false);
                               // dock samping (lanskap) dibiarkan
                               if (dock.getWidth() <= dock.getHeight()) return;
                               Rect area = dockArea(dock);
