@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 40
-                  versionName '4.0'
+                  versionCode 41
+                  versionName '4.1'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -907,7 +907,7 @@ jobs:
                   @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
               }
 
-              // judul grup: ikut latar kartu di panel dan layar kunci, asli di pop-up
+              // judul grup: bening di panel, sewarna isi grup di layar kunci, asli di pop-up
               private static class HeaderGlass extends Drawable {
                   private final Drawable stock;
                   private final View view;
@@ -916,10 +916,20 @@ jobs:
                   HeaderGlass(Drawable d, View v, Object r) { stock = d; view = v; row = r; }
 
                   @Override public void draw(Canvas canvas) {
-                      // di panel dan layar kunci, latar kartu grup sudah cukup
-                      if (seeThrough(view, row) || onLockscreen(view, row)) return;
-                      stock.setBounds(getBounds());
-                      stock.draw(canvas);
+                      if (seeThrough(view, row)) return;
+                      if (!onLockscreen(view, row)) {
+                          stock.setBounds(getBounds());
+                          stock.draw(canvas);
+                          return;
+                      }
+                      // layar kunci: satu lapisan terang, sama seperti isi grup di bawahnya
+                      Object background = XposedHelpers.getObjectField(row, "mBackgroundNormal");
+                      float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
+                      java.util.Arrays.fill(radii, 4, 8, 0);
+                      Shape s = new Shape();
+                      s.r = new RectF(getBounds());
+                      s.path.addRoundRect(s.r, radii, Path.Direction.CW);
+                      drawLockFill(canvas, s);
                   }
                   @Override public void setAlpha(int alpha) { stock.setAlpha(alpha); invalidateSelf(); }
                   @Override public void setColorFilter(ColorFilter f) { stock.setColorFilter(f); invalidateSelf(); }
