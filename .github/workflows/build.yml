@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 29
-                  versionName '2.9'
+                  versionCode 30
+                  versionName '3.0'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -203,9 +203,9 @@ jobs:
                                       || name.equals("oplus_quick_entrance_fluid_glass_bg")) {
                                   Object art = param.getResult();
                                   if (art instanceof BitmapDrawable) {
-                                      // kartu media tampil lebih tebal 11 dari tile (diukur di screenshot), jadi dikurangi
-                                      int cut = name.contains("media_panel") ? 11 : 0;
-                                      Bitmap changed = thickness(((BitmapDrawable) art).getBitmap(), cut);
+                                      // kartu media tampil lebih tebal dari tile, jadi diperkecil (dihitung dari 2 screenshot)
+                                      boolean media = name.contains("media_panel");
+                                      Bitmap changed = thickness(((BitmapDrawable) art).getBitmap(), media);
                                       param.setResult(new BitmapDrawable(res, changed));
                                   }
                                   return;
@@ -241,17 +241,18 @@ jobs:
               // ketebalan lapisan kaca semua tile (persist.sys.fluidglass_tile, bawaan 13 = asli).
               // Hanya bagian tengah yang diubah, garis tepi yang terang dipertahankan.
               private static Bitmap thickness(Bitmap art) {
-                  return thickness(art, 0);
+                  return thickness(art, false);
               }
 
-              private static Bitmap thickness(Bitmap art, int cut) {
+              private static Bitmap thickness(Bitmap art, boolean media) {
                   if (art == null) return null;
                   int target = 13;
                   try {
                       target = (Integer) XposedHelpers.callStaticMethod(
                               Class.forName("android.os.SystemProperties"), "getInt", "persist.sys.fluidglass_tile", 13);
                   } catch (Throwable ignored) { }
-                  target = Math.max(0, Math.min(255, target - cut));
+                  target = Math.max(0, Math.min(255, target));
+                  if (media && target > 0) target = Math.min(255, ((target + 1) * 81 + 50) / 100);
                   int w = art.getWidth(), h = art.getHeight();
                   int[] px = new int[w * h];
                   art.getPixels(px, 0, w, 0, 0, w, h);
