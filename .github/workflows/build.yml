@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 47
-                  versionName '4.7'
+                  versionCode 48
+                  versionName '4.8'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -775,6 +775,18 @@ jobs:
                       popupGlass = (Integer) XposedHelpers.callStaticMethod(
                               XposedHelpers.findClass("android.os.SystemProperties", cl),
                               "getInt", "persist.sys.fluidglass_popup", 1) != 0;
+                      // banner: warna dilepas tepat sebelum blur dipasang, tidak pernah dikembalikan,
+                      // supaya tidak bergantian abu dan terang (kedip)
+                      if (popupGlass) {
+                          XposedBridge.hookAllMethods(XposedHelpers.findClass(
+                                  "com.oplusos.systemui.common.blurability.ViewBlurProxy", cl),
+                                  "applyConfigToMotionBlur", new XC_MethodHook() {
+                              @Override
+                              protected void beforeHookedMethod(MethodHookParam param) {
+                                  unTintBanner(param.thisObject);
+                              }
+                          });
+                      }
                       XposedBridge.log("FluidGlass: blur layar kunci aktif");
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal blur layar kunci: " + t);
@@ -795,6 +807,20 @@ jobs:
                                   + XposedHelpers.callMethod(proxy, "getBlurType"));
                       }
                       flatten(v, proxy, banner || isLocked(v));
+                  } catch (Throwable t) {
+                      flattenError(t);
+                  }
+              }
+
+              // blur gerak hanya dipakai banner notifikasi
+              private static void unTintBanner(Object proxy) {
+                  try {
+                      Object view = XposedHelpers.getObjectField(proxy, "view");
+                      if (view == null) return;
+                      String name = view.getClass().getName();
+                      if (!name.endsWith(".NotificationBackgroundView") && !name.endsWith("NotificationHeaderView")) return;
+                      Object config = XposedHelpers.getObjectField(proxy, "blurConfig");
+                      if (config != null) XposedHelpers.setObjectField(config, "motionBlurMixConfig", null);
                   } catch (Throwable t) {
                       flattenError(t);
                   }
@@ -822,6 +848,8 @@ jobs:
                   try {
                       Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
                       if (config == null) return;
+                      // banner diurus unTintBanner
+                      if (String.valueOf(XposedHelpers.callMethod(proxy, "getBlurType")).contains("Motion")) return;
                       Object mix = XposedHelpers.getObjectField(config, "platformMixConfig");
                       Object motion = XposedHelpers.getObjectField(config, "motionBlurMixConfig");
                       boolean flat = mix == noTint && motion == null;
