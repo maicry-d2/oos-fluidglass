@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 50
-                  versionName '5.0'
+                  versionCode 51
+                  versionName '5.1'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -829,7 +829,11 @@ jobs:
                       String name = view.getClass().getName();
                       if (!name.endsWith(".NotificationBackgroundView") && !name.endsWith("NotificationHeaderView")) return;
                       Object config = XposedHelpers.getObjectField(proxy, "blurConfig");
-                      if (config == null || XposedHelpers.getObjectField(config, "motionBlurMixConfig") == null) return;
+                      if (config == null || XposedHelpers.callMethod(proxy, "getBlurType") != motionType) return;
+                      // tanpa campuran, blur gerak memakai blurColor (abu gelap), jadi dinolkan juga
+                      if (XposedHelpers.getObjectField(config, "motionBlurMixConfig") == null
+                              && Integer.valueOf(0).equals(XposedHelpers.getObjectField(config, "blurColor"))) return;
+                      XposedHelpers.callMethod(config, "setBlurColor", 0);
                       XposedHelpers.setObjectField(config, "motionBlurMixConfig", null);
                       if (!unTintLogged) {
                           unTintLogged = true;
@@ -1041,6 +1045,8 @@ jobs:
                       s.path.addRoundRect(s.r, radii, Path.Direction.CW);
                       drawLockFill(canvas, s);
                   }
+                  private boolean applied;
+
                   private boolean drawBannerHeader(Canvas canvas) {
                       if (motionType == null) return false;
                       try {
@@ -1052,8 +1058,10 @@ jobs:
                               headerLogged = true;
                               XposedBridge.log("FluidGlass: judul banner jenis=" + type);
                           }
-                          if (type != motionType) {
-                              XposedHelpers.callMethod(proxy, "setBlurType", motionType);
+                          if (type != motionType || !applied) {
+                              applied = true;
+                              if (type != motionType) XposedHelpers.callMethod(proxy, "setBlurType", motionType);
+                              flatten(view, proxy, true);
                               XposedHelpers.callMethod(proxy, "applyBlurConfig");
                               view.postInvalidate();
                           }
