@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 45
-                  versionName '4.5'
+                  versionCode 46
+                  versionName '4.6'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -314,7 +314,7 @@ jobs:
                               if (row == null || !XposedHelpers.getStaticBooleanField(utils, "cachedEnabled")) return;
                               if (!seeThrough(v, row)) {
                                   // latar pop-up/layar kunci lebih bulat dari garisnya: dipotong satu bentuk
-                                  Shape card = inGroup(row) ? null : rounder(v);
+                                  Shape card = inGroup(row) && !collapsedGroup(row) ? null : rounder(v);
                                   if (card != null) {
                                       Canvas canvas = (Canvas) param.args[0];
                                       param.setObjectExtra("save", canvas.save());
@@ -388,6 +388,8 @@ jobs:
                               int bottom = XposedHelpers.getIntField(row, "mActualHeight")
                                       - XposedHelpers.getIntField(row, "mClipBottomAmount");
                               Object bg = XposedHelpers.getObjectField(row, "mBackgroundNormal");
+                              // grup tertutup di luar panel: lengkungannya sama dengan kartu tunggal
+                              if (collapsedGroup(row) && !seeThrough((View) row, row)) return rounder((View) bg);
                               Shape s = shape((View) row, bg, top, ((View) row).getWidth(), bottom);
                               // grup yang dibuka dipotong dengan lengkungan halus, garis tepi harus ikut
                               Path clip = (Path) XposedHelpers.callMethod(row, "getClipPath", true);
@@ -403,6 +405,11 @@ jobs:
 
               private static boolean isTrue(Object o, String method) {
                   return (Boolean) XposedHelpers.callMethod(o, method);
+              }
+
+              private static boolean collapsedGroup(Object row) {
+                  return isTrue(row, "isSummaryWithChildren") && !isTrue(row, "isChildInGroup")
+                          && !XposedHelpers.getBooleanField(row, "mShowNoBackground");
               }
 
               // judul grup yang dibuka punya latar gelap sendiri
