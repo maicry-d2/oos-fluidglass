@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 44
-                  versionName '4.4'
+                  versionCode 45
+                  versionName '4.5'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -1010,8 +1010,11 @@ jobs:
                                   view, cardType, 1.1f);
                           if (proxy != blurred || radius != blurRadius) {
                               XposedHelpers.callMethod(proxy, "setBlurType", platformStatic);
-                              XposedHelpers.callMethod(XposedHelpers.callMethod(proxy, "getBlurConfig"),
-                                      "setCornerRadius", radius);
+                              // setCornerRadius bawaan diabaikan kalau sudutnya masih nol
+                              Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
+                              for (String corner : new String[] {"LeftTop", "RightTop", "LeftBottom", "RightBottom"}) {
+                                  XposedHelpers.callMethod(config, "set" + corner + "CornerRadius", radius);
+                              }
                               flatten(view, proxy);
                               XposedHelpers.callMethod(proxy, "applyBlurConfig");
                               blurred = proxy;
@@ -1025,7 +1028,14 @@ jobs:
                                   (Object) null);
                           if (blur == null) return;
                           blur.setBounds(getBounds());
+                          // jaga-jaga supaya tidak pernah keluar dari bentuk kapsul
+                          RectF full = new RectF(getBounds());
+                          Path capsule = new Path();
+                          capsule.addRoundRect(full, radius, radius, Path.Direction.CW);
+                          int save = canvas.save();
+                          canvas.clipPath(capsule);
                           blur.draw(canvas);
+                          canvas.restoreToCount(save);
                       } catch (Throwable t) {
                           if (!buttonFailed) {
                               buttonFailed = true;
