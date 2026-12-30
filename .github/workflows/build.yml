@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 49
-                  versionName '4.9'
+                  versionCode 50
+                  versionName '5.0'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -749,6 +749,7 @@ jobs:
               private static boolean popupGlass;
               private static boolean popupLogged;
               private static boolean headerLogged;
+              private static boolean unTintLogged;
               private static Object motionType;
 
               private void clearLockTint(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -780,14 +781,17 @@ jobs:
                       // banner: warna dilepas tepat sebelum blur dipasang, tidak pernah dikembalikan,
                       // supaya tidak bergantian abu dan terang (kedip)
                       if (popupGlass) {
-                          XposedBridge.hookAllMethods(XposedHelpers.findClass(
-                                  "com.oplusos.systemui.common.blurability.ViewBlurProxy", cl),
-                                  "applyConfigToMotionBlur", new XC_MethodHook() {
+                          Class<?> proxyClass = XposedHelpers.findClass(
+                                  "com.oplusos.systemui.common.blurability.ViewBlurProxy", cl);
+                          XC_MethodHook unTint = new XC_MethodHook() {
                               @Override
                               protected void beforeHookedMethod(MethodHookParam param) {
                                   unTintBanner(param.thisObject);
                               }
-                          });
+                          };
+                          // applyBlurConfig jalur utama; yang satu lagi bisa dipanggil langsung
+                          XposedBridge.hookAllMethods(proxyClass, "applyBlurConfig", unTint);
+                          XposedBridge.hookAllMethods(proxyClass, "applyConfigToMotionBlur", unTint);
                       }
                       motionType = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(
                               "com.oplusos.systemui.common.blurability.ViewBlurProxy$BlurType$BlurTypeMotion",
@@ -825,7 +829,12 @@ jobs:
                       String name = view.getClass().getName();
                       if (!name.endsWith(".NotificationBackgroundView") && !name.endsWith("NotificationHeaderView")) return;
                       Object config = XposedHelpers.getObjectField(proxy, "blurConfig");
-                      if (config != null) XposedHelpers.setObjectField(config, "motionBlurMixConfig", null);
+                      if (config == null || XposedHelpers.getObjectField(config, "motionBlurMixConfig") == null) return;
+                      XposedHelpers.setObjectField(config, "motionBlurMixConfig", null);
+                      if (!unTintLogged) {
+                          unTintLogged = true;
+                          XposedBridge.log("FluidGlass: warna banner dilepas " + name);
+                      }
                   } catch (Throwable t) {
                       flattenError(t);
                   }
@@ -853,8 +862,6 @@ jobs:
                   try {
                       Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
                       if (config == null) return;
-                      // banner diurus unTintBanner
-                      if (String.valueOf(XposedHelpers.callMethod(proxy, "getBlurType")).contains("Motion")) return;
                       Object mix = XposedHelpers.getObjectField(config, "platformMixConfig");
                       Object motion = XposedHelpers.getObjectField(config, "motionBlurMixConfig");
                       boolean flat = mix == noTint && motion == null;
