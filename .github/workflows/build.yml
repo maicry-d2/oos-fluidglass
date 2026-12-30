@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 46
-                  versionName '4.6'
+                  versionCode 47
+                  versionName '4.7'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -347,7 +347,7 @@ jobs:
                               Shape shape = save != null ? rounder(v) : shapeOfBackground(v);
                               if (shape == null) return;
                               // layar kunci: dibuat buram terang seperti tombol senter dan kamera
-                              if (row != null && onLockscreen(v, row)) {
+                              if (row != null && (onLockscreen(v, row) || popupGlass && isPopup(row))) {
                                   drawLockFill(canvas, shape);
                               }
                               if (row == null || !inGroup(row)) drawRim(canvas, shape);
@@ -746,6 +746,8 @@ jobs:
               private static Object platformStatic;
               private static Object cardType;
               private static boolean buttonFailed;
+              private static boolean popupGlass;
+              private static boolean popupLogged;
 
               private void clearLockTint(XC_LoadPackage.LoadPackageParam lpparam) {
                   try {
@@ -769,6 +771,10 @@ jobs:
                               blurManager = param.thisObject;
                           }
                       });
+                      // banner notifikasi ikut gaya layar kunci, 0 untuk kembali ke bawaan
+                      popupGlass = (Integer) XposedHelpers.callStaticMethod(
+                              XposedHelpers.findClass("android.os.SystemProperties", cl),
+                              "getInt", "persist.sys.fluidglass_popup", 1) != 0;
                       XposedBridge.log("FluidGlass: blur layar kunci aktif");
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal blur layar kunci: " + t);
@@ -780,18 +786,26 @@ jobs:
                   if (noTint == null) return;
                   try {
                       Object ext = XposedHelpers.getObjectField(v, "mExt");
-                      flatten(v, XposedHelpers.callMethod(ext, "getViewBlurProxy"));
+                      Object row = rowOf(v);
+                      boolean banner = popupGlass && row != null && !isLocked(v) && isPopup(row);
+                      Object proxy = XposedHelpers.callMethod(ext, "getViewBlurProxy");
+                      if (banner && proxy != null && !popupLogged) {
+                          popupLogged = true;
+                          XposedBridge.log("FluidGlass: banner jenis="
+                                  + XposedHelpers.callMethod(proxy, "getBlurType"));
+                      }
+                      flatten(v, proxy, banner || isLocked(v));
                   } catch (Throwable t) {
                       flattenError(t);
                   }
               }
 
               // judul grup yang dibuka punya blur sendiri, terpisah dari kartu
-              private static void flattenHeader(View v, Object containerExt) {
+              private static void flattenHeader(View v, Object containerExt, boolean glass) {
                   if (noTint == null) return;
                   try {
                       Object manager = XposedHelpers.getObjectField(containerExt, "viewBlurManager");
-                      flatten(v, XposedHelpers.callMethod(manager, "getBlurProxyForView", v));
+                      flatten(v, XposedHelpers.callMethod(manager, "getBlurProxyForView", v), glass);
                   } catch (Throwable t) {
                       flattenError(t);
                   }
@@ -803,17 +817,22 @@ jobs:
                   XposedBridge.log("FluidGlass: gagal lepas warna kartu: " + t);
               }
 
-              private static void flatten(View v, Object proxy) {
+              private static void flatten(View v, Object proxy, boolean glass) {
                   if (proxy == null) return;
                   try {
                       Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
                       if (config == null) return;
                       Object mix = XposedHelpers.getObjectField(config, "platformMixConfig");
-                      if (isLocked(v)) {
-                          if (mix == noTint) return;
-                          boolean first = !tints.containsKey(config);
-                          tints.put(config, new Object[] {mix, XposedHelpers.getObjectField(config, "blurColor")});
+                      Object motion = XposedHelpers.getObjectField(config, "motionBlurMixConfig");
+                      boolean flat = mix == noTint && motion == null;
+                      // dicatat per proxy: hashCode BlurConfig berubah kalau isinya diubah
+                      if (glass) {
+                          if (flat) return;
+                          boolean first = !tints.containsKey(proxy);
+                          tints.put(proxy, new Object[] {mix,
+                                  XposedHelpers.getObjectField(config, "blurColor"), motion});
                           XposedHelpers.setObjectField(config, "platformMixConfig", noTint);
+                          XposedHelpers.setObjectField(config, "motionBlurMixConfig", null);
                           XposedHelpers.callMethod(config, "setBlurColor", 0);
                           XposedHelpers.callMethod(proxy, "applyBlurConfig");
                           if (first) {
@@ -823,11 +842,12 @@ jobs:
                                   XposedBridge.log("FluidGlass: warna kartu kunci dilepas " + mix);
                               }
                           }
-                      } else if (mix == noTint) {
-                          Object[] old = tints.remove(config);
+                      } else {
+                          Object[] old = tints.remove(proxy);
                           if (old == null) return;
                           XposedHelpers.setObjectField(config, "platformMixConfig", old[0]);
                           XposedHelpers.setObjectField(config, "blurColor", old[1]);
+                          XposedHelpers.setObjectField(config, "motionBlurMixConfig", old[2]);
                           XposedHelpers.callMethod(proxy, "applyBlurConfig");
                           v.postInvalidate();
                       }
@@ -966,10 +986,10 @@ jobs:
                   @Override public void draw(Canvas canvas) {
                       if (seeThrough(view, row)) return;
                       // layar kunci: sama seperti kartu, blur tanpa warna abu lalu satu lapisan terang
-                      flattenHeader(view, ext);
+                      flattenHeader(view, ext, isLocked(view) || popupGlass && isPopup(row));
                       stock.setBounds(getBounds());
                       stock.draw(canvas);
-                      if (!onLockscreen(view, row)) return;
+                      if (!onLockscreen(view, row) && !(popupGlass && isPopup(row))) return;
                       Object background = XposedHelpers.getObjectField(row, "mBackgroundNormal");
                       float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
                       java.util.Arrays.fill(radii, 4, 8, 0);
@@ -1022,14 +1042,14 @@ jobs:
                               for (String corner : new String[] {"LeftTop", "RightTop", "LeftBottom", "RightBottom"}) {
                                   XposedHelpers.callMethod(config, "set" + corner + "CornerRadius", radius);
                               }
-                              flatten(view, proxy);
+                              flatten(view, proxy, true);
                               XposedHelpers.callMethod(proxy, "applyBlurConfig");
                               blurred = proxy;
                               blurRadius = radius;
                               view.postInvalidate();
                               XposedBridge.log("FluidGlass: blur tombol bawah dibuat");
                           } else {
-                              flatten(view, proxy);
+                              flatten(view, proxy, true);
                           }
                           Drawable blur = (Drawable) XposedHelpers.callMethod(proxy, "getBlurDrawable",
                                   (Object) null);
