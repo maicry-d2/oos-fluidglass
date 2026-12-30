@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 48
-                  versionName '4.8'
+                  versionCode 49
+                  versionName '4.9'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -748,6 +748,8 @@ jobs:
               private static boolean buttonFailed;
               private static boolean popupGlass;
               private static boolean popupLogged;
+              private static boolean headerLogged;
+              private static Object motionType;
 
               private void clearLockTint(XC_LoadPackage.LoadPackageParam lpparam) {
                   try {
@@ -787,6 +789,9 @@ jobs:
                               }
                           });
                       }
+                      motionType = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(
+                              "com.oplusos.systemui.common.blurability.ViewBlurProxy$BlurType$BlurTypeMotion",
+                              cl), "INSTANCE");
                       XposedBridge.log("FluidGlass: blur layar kunci aktif");
                   } catch (Throwable t) {
                       XposedBridge.log("FluidGlass: gagal blur layar kunci: " + t);
@@ -1013,6 +1018,9 @@ jobs:
 
                   @Override public void draw(Canvas canvas) {
                       if (seeThrough(view, row)) return;
+                      boolean banner = popupGlass && !isLocked(view) && isPopup(row);
+                      // banner: judul harus mengaburkan isi di balik jendela, sama seperti isi grup
+                      if (banner && drawBannerHeader(canvas)) return;
                       // layar kunci: sama seperti kartu, blur tanpa warna abu lalu satu lapisan terang
                       flattenHeader(view, ext, isLocked(view) || popupGlass && isPopup(row));
                       stock.setBounds(getBounds());
@@ -1025,6 +1033,40 @@ jobs:
                       s.r = new RectF(getBounds());
                       s.path.addRoundRect(s.r, radii, Path.Direction.CW);
                       drawLockFill(canvas, s);
+                  }
+                  private boolean drawBannerHeader(Canvas canvas) {
+                      if (motionType == null) return false;
+                      try {
+                          Object manager = XposedHelpers.getObjectField(ext, "viewBlurManager");
+                          Object proxy = XposedHelpers.callMethod(manager, "getBlurProxyForView", view);
+                          if (proxy == null) return false;
+                          Object type = XposedHelpers.callMethod(proxy, "getBlurType");
+                          if (!headerLogged) {
+                              headerLogged = true;
+                              XposedBridge.log("FluidGlass: judul banner jenis=" + type);
+                          }
+                          if (type != motionType) {
+                              XposedHelpers.callMethod(proxy, "setBlurType", motionType);
+                              XposedHelpers.callMethod(proxy, "applyBlurConfig");
+                              view.postInvalidate();
+                          }
+                          Drawable blur = (Drawable) XposedHelpers.callMethod(proxy, "getBlurDrawable",
+                                  (Object) null);
+                          if (blur == null) return false;
+                          blur.setBounds(getBounds());
+                          blur.draw(canvas);
+                          Object background = XposedHelpers.getObjectField(row, "mBackgroundNormal");
+                          float[] radii = ((float[]) XposedHelpers.getObjectField(background, "mCornerRadii")).clone();
+                          java.util.Arrays.fill(radii, 4, 8, 0);
+                          Shape s = new Shape();
+                          s.r = new RectF(getBounds());
+                          s.path.addRoundRect(s.r, radii, Path.Direction.CW);
+                          drawLockFill(canvas, s);
+                          return true;
+                      } catch (Throwable t) {
+                          flattenError(t);
+                          return false;
+                      }
                   }
                   @Override public void setAlpha(int alpha) { stock.setAlpha(alpha); invalidateSelf(); }
                   @Override public void setColorFilter(ColorFilter f) { stock.setColorFilter(f); invalidateSelf(); }
