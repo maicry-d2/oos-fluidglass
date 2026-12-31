@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 51
-                  versionName '5.1'
+                  versionCode 52
+                  versionName '5.2'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -348,7 +348,11 @@ jobs:
                               if (shape == null) return;
                               // layar kunci: dibuat buram terang seperti tombol senter dan kamera
                               if (row != null && (onLockscreen(v, row) || popupGlass && isPopup(row))) {
-                                  drawLockFill(canvas, shape);
+                                  if (popupGlass && !isLocked(v) && isPopup(row)) {
+                                      drawBannerDim(canvas, shape);
+                                  } else {
+                                      drawLockFill(canvas, shape);
+                                  }
                               }
                               if (row == null || !inGroup(row)) drawRim(canvas, shape);
                           }
@@ -747,6 +751,7 @@ jobs:
               private static Object cardType;
               private static boolean buttonFailed;
               private static boolean popupGlass;
+              private static int popupDim = 120;
               private static boolean popupLogged;
               private static boolean headerLogged;
               private static boolean unTintLogged;
@@ -780,6 +785,9 @@ jobs:
                               "getInt", "persist.sys.fluidglass_popup", 1) != 0;
                       // banner: warna dilepas tepat sebelum blur dipasang, tidak pernah dikembalikan,
                       // supaya tidak bergantian abu dan terang (kedip)
+                      popupDim = Math.max(0, Math.min(255, (Integer) XposedHelpers.callStaticMethod(
+                              XposedHelpers.findClass("android.os.SystemProperties", cl),
+                              "getInt", "persist.sys.fluidglass_popup_dim", 120)));
                       if (popupGlass) {
                           Class<?> proxyClass = XposedHelpers.findClass(
                                   "com.oplusos.systemui.common.blurability.ViewBlurProxy", cl);
@@ -1043,7 +1051,11 @@ jobs:
                       Shape s = new Shape();
                       s.r = new RectF(getBounds());
                       s.path.addRoundRect(s.r, radii, Path.Direction.CW);
-                      drawLockFill(canvas, s);
+                      if (onLockscreen(view, row)) {
+                          drawLockFill(canvas, s);
+                      } else {
+                          drawBannerDim(canvas, s);
+                      }
                   }
                   private boolean applied;
 
@@ -1076,7 +1088,7 @@ jobs:
                           Shape s = new Shape();
                           s.r = new RectF(getBounds());
                           s.path.addRoundRect(s.r, radii, Path.Direction.CW);
-                          drawLockFill(canvas, s);
+                          drawBannerDim(canvas, s);
                           return true;
                       } catch (Throwable t) {
                           flattenError(t);
@@ -1166,6 +1178,14 @@ jobs:
 
               private static boolean onLockscreen(View v, Object row) {
                   return isLocked(v) && !isPopup(row);
+              }
+
+              // banner muncul di atas aplikasi apa saja, termasuk yang putih: diberi lapisan gelap
+              // supaya teks putihnya tetap terbaca
+              private static void drawBannerDim(Canvas canvas, Shape s) {
+                  Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  dark.setColor(popupDim << 24);
+                  canvas.drawPath(s.path, dark);
               }
 
               private static void drawLockFill(Canvas canvas, Shape s) {
