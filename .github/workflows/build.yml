@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 52
-                  versionName '5.2'
+                  versionCode 53
+                  versionName '5.3'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -751,7 +751,7 @@ jobs:
               private static Object cardType;
               private static boolean buttonFailed;
               private static boolean popupGlass;
-              private static int popupDim = 120;
+              private static int popupDim = 168;
               private static boolean popupLogged;
               private static boolean headerLogged;
               private static boolean unTintLogged;
@@ -787,7 +787,7 @@ jobs:
                       // supaya tidak bergantian abu dan terang (kedip)
                       popupDim = Math.max(0, Math.min(255, (Integer) XposedHelpers.callStaticMethod(
                               XposedHelpers.findClass("android.os.SystemProperties", cl),
-                              "getInt", "persist.sys.fluidglass_popup_dim", 120)));
+                              "getInt", "persist.sys.fluidglass_popup_dim", 168)));
                       if (popupGlass) {
                           Class<?> proxyClass = XposedHelpers.findClass(
                                   "com.oplusos.systemui.common.blurability.ViewBlurProxy", cl);
@@ -1180,11 +1180,11 @@ jobs:
                   return isLocked(v) && !isPopup(row);
               }
 
-              // banner muncul di atas aplikasi apa saja, termasuk yang putih: diberi lapisan gelap
-              // supaya teks putihnya tetap terbaca
+              // banner muncul di atas aplikasi apa saja: lapisan abu seperti side bar, teks terbaca di
+              // atas putih dan tidak menghitam di atas latar gelap
               private static void drawBannerDim(Canvas canvas, Shape s) {
                   Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  dark.setColor(popupDim << 24);
+                  dark.setColor(popupDim << 24 | 0x424242);
                   canvas.drawPath(s.path, dark);
               }
 
