@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 57
-                  versionName '5.7'
+                  versionCode 58
+                  versionName '5.8'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -96,7 +96,9 @@ jobs:
               private static final WeakHashMap<View, Drawable> blurs = new WeakHashMap<>();
               private static final WeakHashMap<Drawable, Boolean> cleared = new WeakHashMap<>();
               private static int dim = 168;
-              private static int logged;
+              private static final WeakHashMap<View, Object> windows = new WeakHashMap<>();
+          private static int stripLogged;
+          private static int logged;
               private static boolean failed;
 
               static void hook(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -126,7 +128,7 @@ jobs:
                   try {
                       Object dialog = XposedHelpers.callMethod(service, "getWindow");
                       Object window = XposedHelpers.callMethod(dialog, "getWindow");
-                      XposedHelpers.callMethod(window, "setNavigationBarColor", 0);
+                      windows.put((View) XposedHelpers.callMethod(window, "getDecorView"), window);
                       final View decor = (View) XposedHelpers.callMethod(window, "getDecorView");
                       if (!blurs.containsKey(decor)) {
                           blurs.put(decor, null);
@@ -168,14 +170,61 @@ jobs:
                       boolean night = (host.getResources().getConfiguration().uiMode & 0x30) != 0x10;
                       XposedHelpers.callMethod(blur, "setColor", dim << 24 | (night ? 0x424242 : 0xEEEEEE));
                       if (host.getBackground() != blur) host.setBackground(blur);
-                      clear(decor, host, host.getWidth() * 9 / 10,
+                      strip(decor, host, dim << 24 | (night ? 0x424242 : 0xEEEEEE));
+              clear(decor, host, host.getWidth() * 9 / 10,
                               (int) (36 * host.getResources().getDisplayMetrics().density));
                   } catch (Throwable t) {
                       fail(t);
                   }
               }
 
-              // wadah berlatar paling luar yang tingginya sebesar keyboard
+              // strip paling bawah (tombol tutup keyboard) berada di luar wadah keyboard
+          private static void strip(View decor, View host, int color) {
+              Object window = windows.get(decor);
+              if (window != null
+                      && (Integer) XposedHelpers.callMethod(window, "getNavigationBarColor") != 0) {
+                  XposedBridge.log("FluidGlass: warna bar bawah " + Integer.toHexString(
+                          (Integer) XposedHelpers.callMethod(window, "getNavigationBarColor")));
+                  XposedHelpers.callMethod(window, "setNavigationBarContrastEnforced", false);
+                  XposedHelpers.callMethod(window, "setNavigationBarColor", 0);
+              }
+              float density = decor.getResources().getDisplayMetrics().density;
+              ArrayDeque<View> queue = new ArrayDeque<>();
+              queue.add(decor);
+              int[] at = new int[2];
+              while (!queue.isEmpty()) {
+                  View v = queue.poll();
+                  if (v instanceof ViewGroup) {
+                      ViewGroup g = (ViewGroup) v;
+                      for (int i = 0; i < g.getChildCount(); i++) queue.add(g.getChildAt(i));
+                  }
+                  v.getLocationInWindow(at);
+                  if (v == decor || v == host || v.getWidth() < decor.getWidth() * 9 / 10
+                          || v.getHeight() < 16 * density || v.getHeight() > 60 * density
+                          || at[1] + v.getHeight() < decor.getHeight() - 2) continue;
+                  Drawable blur = blurs.get(v);
+                  if (blur == null) {
+                      Object root = XposedHelpers.callMethod(v, "getViewRootImpl");
+                      if (root == null) return;
+                      blur = (Drawable) XposedHelpers.callMethod(root, "createBackgroundBlurDrawable");
+                      XposedHelpers.callMethod(blur, "setBlurRadius", 80);
+                      blurs.put(v, blur);
+                      if (stripLogged++ < 8) {
+                          XposedBridge.log("FluidGlass: strip bawah " + v.getClass().getName() + " "
+                                  + v.getWidth() + "x" + v.getHeight() + " latar=" + v.getBackground());
+                      }
+                  }
+                  XposedHelpers.callMethod(blur, "setColor", color);
+                  if (v.getBackground() != blur) v.setBackground(blur);
+                  return;
+              }
+              if (stripLogged == 0) {
+                  stripLogged = 100;
+                  XposedBridge.log("FluidGlass: strip bawah tidak ada di jendela keyboard");
+              }
+          }
+
+          // wadah berlatar paling luar yang tingginya sebesar keyboard
           private static View find(View area, int minWidth, int minHeight, int maxHeight) {
               ArrayDeque<View> queue = new ArrayDeque<>();
               queue.add(area);
@@ -193,7 +242,7 @@ jobs:
 
           // latar lebar milik keyboard dibuat bening; tombol (kecil) tidak disentuh
               private static void clear(View v, View host, int minWidth, int minHeight) {
-                  if (v != host && v.getWidth() >= minWidth && v.getHeight() >= minHeight) {
+                  if (v != host && blurs.get(v) == null && v.getWidth() >= minWidth && v.getHeight() >= minHeight) {
                       Drawable bg = v.getBackground();
                       if (bg != null && !cleared.containsKey(bg)) {
                           bg = bg.mutate();
