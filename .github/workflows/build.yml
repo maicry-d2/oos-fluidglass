@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 54
-                  versionName '5.4'
+                  versionCode 55
+                  versionName '5.5'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -83,6 +83,7 @@ jobs:
           import android.view.ViewGroup;
           import android.view.ViewTreeObserver;
 
+          import java.util.ArrayDeque;
           import java.util.WeakHashMap;
 
           import de.robv.android.xposed.XC_MethodHook;
@@ -145,7 +146,12 @@ jobs:
 
               private static void apply(View decor) {
                   try {
-                      View host = decor.findViewById(android.R.id.inputArea);
+                      View area = decor.findViewById(android.R.id.inputArea);
+              if (area == null || area.getHeight() == 0) return;
+              // inputArea setinggi layar: blur hanya untuk wadah keyboard di bagian bawah
+              View host = find(area, area.getWidth() * 9 / 10,
+                      (int) (150 * area.getResources().getDisplayMetrics().density),
+                      area.getHeight() * 6 / 10);
                       if (host == null || host.getWidth() == 0 || !host.isAttachedToWindow()) return;
                       Drawable blur = blurs.get(host);
                       if (blur == null) {
@@ -169,7 +175,23 @@ jobs:
                   }
               }
 
-              // latar lebar milik keyboard dibuat bening; tombol (kecil) tidak disentuh
+              // wadah berlatar paling luar yang tingginya sebesar keyboard
+          private static View find(View area, int minWidth, int minHeight, int maxHeight) {
+              ArrayDeque<View> queue = new ArrayDeque<>();
+              queue.add(area);
+              while (!queue.isEmpty()) {
+                  View v = queue.poll();
+                  if (v.getWidth() >= minWidth && v.getHeight() >= minHeight && v.getHeight() <= maxHeight
+                          && v.getBackground() != null) return v;
+                  if (v instanceof ViewGroup) {
+                      ViewGroup g = (ViewGroup) v;
+                      for (int i = 0; i < g.getChildCount(); i++) queue.add(g.getChildAt(i));
+                  }
+              }
+              return null;
+          }
+
+          // latar lebar milik keyboard dibuat bening; tombol (kecil) tidak disentuh
               private static void clear(View v, View host, int minWidth, int minHeight) {
                   if (v != host && v.getWidth() >= minWidth && v.getHeight() >= minHeight) {
                       Drawable bg = v.getBackground();
