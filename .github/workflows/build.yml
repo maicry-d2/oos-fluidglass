@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 55
-                  versionName '5.5'
+                  versionCode 57
+                  versionName '5.7'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
