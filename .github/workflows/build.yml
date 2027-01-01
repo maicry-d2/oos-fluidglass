@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 53
-                  versionName '5.3'
+                  versionCode 54
+                  versionName '5.4'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -68,12 +68,135 @@ jobs:
               <string-array name="scope">
                   <item>com.android.systemui</item>
                   <item>com.android.launcher</item>
+                  <item>com.google.android.inputmethod.latin</item>
               </string-array>
           </resources>
           EOT
 
           echo 'id.oos.fluidglass.Hook' > app/src/main/assets/xposed_init
 
+          cat > app/src/main/java/id/oos/fluidglass/Keyboard.java <<'EOT'
+          package id.oos.fluidglass;
+
+          import android.graphics.drawable.Drawable;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.ViewTreeObserver;
+
+          import java.util.WeakHashMap;
+
+          import de.robv.android.xposed.XC_MethodHook;
+          import de.robv.android.xposed.XposedBridge;
+          import de.robv.android.xposed.XposedHelpers;
+          import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+          // Gboard: latar keyboard diganti blur isi di belakangnya
+          class Keyboard {
+              private static final WeakHashMap<View, Drawable> blurs = new WeakHashMap<>();
+              private static final WeakHashMap<Drawable, Boolean> cleared = new WeakHashMap<>();
+              private static int dim = 168;
+              private static int logged;
+              private static boolean failed;
+
+              static void hook(XC_LoadPackage.LoadPackageParam lpparam) {
+                  try {
+                      ClassLoader cl = lpparam.classLoader;
+                      Class<?> props = XposedHelpers.findClass("android.os.SystemProperties", cl);
+                      if ((Integer) XposedHelpers.callStaticMethod(props, "getInt",
+                              "persist.sys.fluidglass_keyboard", 1) == 0) return;
+                      dim = Math.max(0, Math.min(255, (Integer) XposedHelpers.callStaticMethod(props, "getInt",
+                              "persist.sys.fluidglass_keyboard_dim", 168)));
+                      Class<?> service = XposedHelpers.findClass("android.inputmethodservice.InputMethodService", cl);
+                      XC_MethodHook shown = new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              attach(param.thisObject);
+                          }
+                      };
+                      int n = XposedBridge.hookAllMethods(service, "onWindowShown", shown).size()
+                              + XposedBridge.hookAllMethods(service, "setInputView", shown).size();
+                      XposedBridge.log("FluidGlass: keyboard di-hook: " + n);
+                  } catch (Throwable t) {
+                      XposedBridge.log("FluidGlass: gagal keyboard: " + t);
+                  }
+              }
+
+              private static void attach(Object service) {
+                  try {
+                      Object dialog = XposedHelpers.callMethod(service, "getWindow");
+                      Object window = XposedHelpers.callMethod(dialog, "getWindow");
+                      XposedHelpers.callMethod(window, "setNavigationBarColor", 0);
+                      final View decor = (View) XposedHelpers.callMethod(window, "getDecorView");
+                      if (!blurs.containsKey(decor)) {
+                          blurs.put(decor, null);
+                          decor.getViewTreeObserver().addOnGlobalLayoutListener(
+                                  new ViewTreeObserver.OnGlobalLayoutListener() {
+                              @Override
+                              public void onGlobalLayout() {
+                                  apply(decor);
+                              }
+                          });
+                      }
+                      apply(decor);
+                  } catch (Throwable t) {
+                      fail(t);
+                  }
+              }
+
+              private static void apply(View decor) {
+                  try {
+                      View host = decor.findViewById(android.R.id.inputArea);
+                      if (host == null || host.getWidth() == 0 || !host.isAttachedToWindow()) return;
+                      Drawable blur = blurs.get(host);
+                      if (blur == null) {
+                          Object root = XposedHelpers.callMethod(host, "getViewRootImpl");
+                          if (root == null) return;
+                          blur = (Drawable) XposedHelpers.callMethod(root, "createBackgroundBlurDrawable");
+                          XposedHelpers.callMethod(blur, "setBlurRadius", 80);
+                          float r = 24 * host.getResources().getDisplayMetrics().density;
+                          XposedHelpers.callMethod(blur, "setCornerRadius", r, r, 0f, 0f);
+                          blurs.put(host, blur);
+                          XposedBridge.log("FluidGlass: blur keyboard dibuat " + host.getWidth() + "x" + host.getHeight());
+                      }
+                      // tema gelap memakai abu tua seperti banner, tema terang abu muda
+                      boolean night = (host.getResources().getConfiguration().uiMode & 0x30) != 0x10;
+                      XposedHelpers.callMethod(blur, "setColor", dim << 24 | (night ? 0x424242 : 0xEEEEEE));
+                      if (host.getBackground() != blur) host.setBackground(blur);
+                      clear(decor, host, host.getWidth() * 9 / 10,
+                              (int) (36 * host.getResources().getDisplayMetrics().density));
+                  } catch (Throwable t) {
+                      fail(t);
+                  }
+              }
+
+              // latar lebar milik keyboard dibuat bening; tombol (kecil) tidak disentuh
+              private static void clear(View v, View host, int minWidth, int minHeight) {
+                  if (v != host && v.getWidth() >= minWidth && v.getHeight() >= minHeight) {
+                      Drawable bg = v.getBackground();
+                      if (bg != null && !cleared.containsKey(bg)) {
+                          bg = bg.mutate();
+                          bg.setAlpha(0);
+                          cleared.put(bg, true);
+                          if (logged < 30) {
+                              logged++;
+                              XposedBridge.log("FluidGlass: latar dibening " + v.getClass().getName() + " "
+                                      + bg.getClass().getSimpleName() + " " + v.getWidth() + "x" + v.getHeight());
+                          }
+                      }
+                  }
+                  if (v instanceof ViewGroup) {
+                      ViewGroup g = (ViewGroup) v;
+                      for (int i = 0; i < g.getChildCount(); i++) clear(g.getChildAt(i), host, minWidth, minHeight);
+                  }
+              }
+
+              private static void fail(Throwable t) {
+                  if (failed) return;
+                  failed = true;
+                  XposedBridge.log("FluidGlass: gagal keyboard: " + t);
+              }
+          }
+          EOT
           cat > app/src/main/java/id/oos/fluidglass/Hook.java <<'EOT'
           package id.oos.fluidglass;
 
@@ -121,6 +244,10 @@ jobs:
 
               @Override
               public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+                  if (lpparam.packageName.equals("com.google.android.inputmethod.latin")) {
+                      Keyboard.hook(lpparam);
+                      return;
+                  }
                   if (lpparam.packageName.equals("com.android.launcher")) {
                       glassFolders(lpparam);
                       glassDock(lpparam);
