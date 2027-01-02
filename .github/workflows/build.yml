@@ -45,8 +45,8 @@ jobs:
                   applicationId 'id.oos.fluidglass'
                   minSdk 31
                   targetSdk 34
-                  versionCode 58
-                  versionName '5.8'
+                  versionCode 59
+                  versionName '5.9'
               }
           }
           dependencies { compileOnly 'de.robv.android.xposed:api:82' }
@@ -208,6 +208,9 @@ jobs:
                       if (root == null) return;
                       blur = (Drawable) XposedHelpers.callMethod(root, "createBackgroundBlurDrawable");
                       XposedHelpers.callMethod(blur, "setBlurRadius", 80);
+                      // sudut bawah ikut lengkungan layar agar tidak kotak saat jendela mengecil
+                      float corner = bottomCorner(v, density);
+                      XposedHelpers.callMethod(blur, "setCornerRadius", 0f, 0f, corner, corner);
                       blurs.put(v, blur);
                       if (stripLogged++ < 8) {
                           XposedBridge.log("FluidGlass: strip bawah " + v.getClass().getName() + " "
@@ -222,6 +225,25 @@ jobs:
                   stripLogged = 100;
                   XposedBridge.log("FluidGlass: strip bawah tidak ada di jendela keyboard");
               }
+          }
+
+          private static float bottomCorner(View v, float density) {
+              float radius = 40 * density;
+              try {
+                  Object insets = XposedHelpers.callMethod(v, "getRootWindowInsets");
+                  Object corner = XposedHelpers.callMethod(insets, "getRoundedCorner", 3);
+                  if (corner != null) radius = (Integer) XposedHelpers.callMethod(corner, "getRadius");
+              } catch (Throwable ignored) {
+              }
+              try {
+                  Class<?> props = XposedHelpers.findClass("android.os.SystemProperties", v.getClass().getClassLoader());
+                  int dp = (Integer) XposedHelpers.callStaticMethod(props, "getInt",
+                          "persist.sys.fluidglass_keyboard_corner", -1);
+                  if (dp >= 0) radius = dp * density;
+              } catch (Throwable ignored) {
+              }
+              XposedBridge.log("FluidGlass: sudut bawah keyboard " + radius + "px");
+              return radius;
           }
 
           // wadah berlatar paling luar yang tingginya sebesar keyboard
